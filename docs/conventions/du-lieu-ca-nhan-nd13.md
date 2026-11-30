@@ -24,7 +24,8 @@ Admin/Đại diện HTX, liên hệ cán bộ HTX của nông dân.
 | Liên hệ HTX | Kho định danh như trên |
 | Ảnh (kể cả EXIF) | Mã hóa phong bì ở `pf_files` ([envelope-format.md](../dev/envelope-format.md)) |
 | Họ tên, SĐT tài khoản HTX | Chỉ ở Keycloak (thuộc tính người dùng), không lưu ở CSDL ứng dụng |
-| Toạ độ GPS ghi nhận (vụ, nhật ký, ảnh, thửa) | **Chưa mã hóa**: cột PostGIS bản rõ, bảo vệ bằng RLS theo tenant/HTX và mã hóa đĩa — xem "Chờ quyết định" |
+| Toạ độ GPS ghi nhận (vụ, nhật ký việc, khai báo sản lượng) | Không mã hóa từng trường: mã hóa ở tầng lưu trữ (ổ dữ liệu, bản sao lưu/WAL — yêu cầu triển khai) + RLS theo tenant/HTX; phản hồi API không trả kinh độ/vĩ độ, chỉ trả qua API xem vị trí có nhật ký ([ADR-0066](../adr/0066-toa-do-gps-ghi-nhan-khi-luu.md)) |
+| Ranh giới thửa | Hình học dùng cho kiểm chồng lấn/bản đồ: RLS + mã hóa tầng lưu trữ (ngoài phạm vi AC2, ADR-0066) |
 
 ## AC3 — Nhật ký truy cập
 
@@ -34,6 +35,7 @@ Admin/Đại diện HTX, liên hệ cán bộ HTX của nông dân.
 | Liên hệ HTX | `vault.access_log` |
 | SĐT đầy đủ của tài khoản HTX (chi tiết tài khoản; liên hệ cán bộ HTX của nông dân) | `pf_accounts.pii_view` |
 | Mở tệp/ảnh | `pf_files.access_log` |
+| Tọa độ GPS ghi nhận của vụ theo hộ (`GET …/seasons/{s}/locations`) | `pf_coop.location_access` (người xem, vụ, hộ, số điểm; ghi cùng giao dịch, lỗi thì không trả tọa độ) |
 
 Ghi sổ lỗi thì không trả dữ liệu (đóng khi lỗi).
 
@@ -43,6 +45,8 @@ Ghi sổ lỗi thì không trả dữ liệu (đóng khi lỗi).
   Định danh nông hộ (`cooperative/port.HouseholdIdentity`, `IdentityLabel`) và toạ độ GPS (`season/domain.GPS`, payload
   đồng bộ, DTO, request) mang thẻ `pii:"true"` (AH-9).
 - Log truy cập HTTP chỉ ghi mẫu route, không ghi query string (`shared/httpx`).
+- Test tích hợp `TestAH9_SeasonLocationsAndAccessLog` gom log của máy chủ test qua các luồng có GPS (mở vụ, ghi việc,
+  khai báo, xem vị trí, ghi sổ lỗi) và kiểm không chứa tọa độ.
 
 ## AH-293 — CCCD, SĐT (NFR#5, LEGAL-01)
 
@@ -56,12 +60,12 @@ Ghi sổ lỗi thì không trả dữ liệu (đóng khi lỗi).
   (`vault/identity/app.householdMask`); Admin, Đại diện HTX xem hộ HTX mình thấy đầy đủ ở hồ sơ hộ (AC-N3). Danh sách hộ
   luôn chỉ có SĐT đã che, không có CCCD.
 
-## Chờ quyết định
+## Quyết định đã chốt (AH-9, 30/11/2026)
 
-1. **Toạ độ GPS khi lưu** (Q-32): mã hóa theo hộ (mất truy vấn không gian trực tiếp, cần cột phụ đã làm thô cho bản
-   đồ/thống kê) hay chấp nhận RLS + mã hóa đĩa. Cần ADR do chủ dự án duyệt; cũng gỡ việc tạm giữ ghi ở
-   [ah-51.md](../dev/ah-51.md).
-2. **Nhật ký đọc toạ độ**: ghi nhật ký khi trả toạ độ gắn với hộ (chi tiết vụ, nhật ký việc, ranh giới thửa) — phụ
-   thuộc quyết định 1.
-3. **PII tài khoản HTX ở Keycloak**: chấp nhận mã hóa CSDL của Keycloak hay tách sang kho riêng.
-4. **KEK môi trường thật**: dev dùng `AG_VAULT_KEK`; KMS/HSM cho môi trường thật cần chốt nguồn và quy trình xoay khóa.
+1. **Toạ độ GPS khi lưu** (Q-32): mã hóa tầng lưu trữ + RLS + thu gọn dữ liệu trả về + nhật ký khi xem
+   ([ADR-0066](../adr/0066-toa-do-gps-ghi-nhan-khi-luu.md)). Gỡ việc tạm giữ ghi ở [ah-51.md](../dev/ah-51.md).
+2. **Nhật ký đọc toạ độ**: `pf_coop.location_access` qua API `…/locations` (chi tiết ở [ah-9.md](../dev/ah-9.md)).
+3. **PII tài khoản HTX ở Keycloak**: chấp nhận mã hóa ở tầng lưu trữ CSDL của Keycloak (cùng yêu cầu triển khai với
+   mục 1); không tách kho riêng ở giai đoạn này. Xem SĐT đầy đủ vẫn ghi `pf_accounts.pii_view`.
+4. **KEK môi trường thật**: dev dùng `AG_VAULT_KEK`; môi trường thật dùng KMS/HSM — nguồn khóa và quy trình xoay khóa
+   chốt ở phần vận hành (AH-40), không đổi mã ứng dụng.
