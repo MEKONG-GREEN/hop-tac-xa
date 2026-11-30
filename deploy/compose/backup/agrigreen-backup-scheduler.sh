@@ -92,7 +92,8 @@ run_backup() {
 # Chờ máy chủ thật (TCP): máy chủ tạm của docker-entrypoint khi khởi tạo chỉ nghe socket.
 until pg_isready -q -h 127.0.0.1 -U "${POSTGRES_USER:-postgres}"; do sleep 5; done
 log "lịch sao lưu full hằng ngày $at ($tz); chỉ số ở $dir"
-[ "$last_success" -gt 0 ] && backup_metrics 1 "$last_success" 0
+# Khởi động lại: dựng lại tệp chỉ số chỉ khi chưa có (giữ kết quả lỗi của lần chạy trước nếu có).
+[ "$last_success" -gt 0 ] && [ ! -e "$dir/backup.prom" ] && backup_metrics 1 "$last_success" 0
 
 while :; do
     now=$(date +%s)
