@@ -11,6 +11,8 @@ Mục 22 của tài liệu kiến trúc: PostgreSQL full hằng tuần, differen
 | `cmd/objsync` | [cmd/objsync](../../cmd/objsync), [internal/shared/objsync](../../internal/shared/objsync) | Liệt kê + chép + SHA-256 tính lại từ nội dung; manifest `manifests/objects/<UTC>.json` |
 | `migrate anchor` | [cmd/migrate/anchor.go](../../cmd/migrate/anchor.go) | Neo một lần ngoài lịch (neo bù, hoặc ngay trước sao lưu khi diễn tập) |
 
+**Mã hóa tầng lưu trữ (ADR-0066, AH-9):** ở môi trường thật, ổ dữ liệu PostgreSQL (kể cả Keycloak) phải bật mã hóa ở tầng đĩa/volume; kho sao lưu và WAL lưu trữ đã mã hóa như bảng trên. Đây là biện pháp bảo vệ khi lưu cho tọa độ GPS ghi nhận (không mã hóa từng trường).
+
 ## Danh tính và quyền (tách ghi/đọc)
 
 | Danh tính | Dùng bởi | Quyền |
