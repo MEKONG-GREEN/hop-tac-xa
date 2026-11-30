@@ -1,0 +1,9 @@
+# Mô-đun probe của blackbox-exporter (AH-40). 2xx trong 10 giây mới tính là sẵn sàng.
+modules:
+  http_2xx:
+    prober: http
+    timeout: 10s
+    http:
+      valid_status_codes: []   # mặc định 2xx
+      follow_redirects: true
+      preferred_ip_protocol: ip4

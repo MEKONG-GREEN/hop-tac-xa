@@ -1,57 +1,65 @@
 # Diễn tập phục hồi
 
-Mục 22: **diễn tập phục hồi hàng quý trên môi trường sạch**; sau phục hồi kiểm số dòng, **băm bộ tham số**, **`verify_chain`**, **chạy lại một mô phỏng mẫu**, checksum kho đối tượng. Công cụ: [cmd/drill](../../cmd/drill). Sao lưu: [backup.md](backup.md).
+AH-40 AC2 (NFR-10, NFR-11): **diễn tập phục hồi đạt RPO < 1 giờ, RTO < 2 giờ, có biên bản**. Hai lớp: diễn tập tự động trên CI mỗi tuần (dữ liệu mẫu) và diễn tập quý trên môi trường sạch cấu hình như production (dữ liệu thật, người vận hành ký biên bản). Sao lưu: [backup.md](backup.md).
 
-## Tự động trong CI
+## Tự động trên CI
 
-Workflow [`.github/workflows/restore-drill.yml`](../../.github/workflows/restore-drill.yml): hằng tuần (02:00 thứ Hai giờ VN) và chạy tay (`workflow_dispatch`). **Không** chạy trên PR.
+Workflow [`.github/workflows/restore-drill.yml`](../../.github/workflows/restore-drill.yml) chạy [scripts/restore-drill.sh](../../scripts/restore-drill.sh): mỗi thứ Hai 03:17 giờ VN, chạy tay (`workflow_dispatch`), và trên PR chạm tới phần sao lưu (`deploy/compose/backup/**`, các tệp compose, kịch bản, `cmd/migrate/**`).
 
-1. `gen-dev-secrets --force`, tạo 2 volume external sao lưu, `compose config` với mọi profile.
-2. Dựng stack + profile `backup`; `pgbackrest stanza-create` + `check`.
-3. Sinh dữ liệu tổng hợp `seed-synthetic -scale small`. Token lấy từ client dịch vụ tạo tạm bằng `kcadm` ([scripts/drill/seed-token.sh](../../scripts/drill/seed-token.sh); claim `amr` cứng chỉ có ở realm CI).
-4. Dừng `api-platform`, `worker`, `outbox-publisher`, `identity-vault`, `web-ops` — ảnh chụp ổn định.
-5. `migrate anchor` với `AG_ANCHOR_DATE` = hôm nay: neo mọi chuỗi vừa sinh và ký manifest vào kho chính.
-6. `drill capture` → `db-manifest.json`.
-7. `pgbackrest --type=full backup`; `objsync backup` (backup-writer) → manifest kiểm kê.
-8. `down -v`: xóa pgdata, kho chính, mọi thứ trừ 2 volume sao lưu external.
-9. `pgbackrest-restore` (kho gắn chỉ đọc) vào pgdata rỗng → dựng **chỉ hạ tầng** (postgres, seaweedfs, backup-s3) — không chạy ứng dụng để không có ghi sau phục hồi.
-10. `objsync restore` (restore-reader) → `drill check -strict` → artifact `restore-drill-<run_id>` (`drill-report.json`, `db-manifest.json`, `objects-manifest.json`, `pgbackrest-info.txt`).
-11. `drill kref -confirm-copy` (W2.5, ADR-0029 §5) chạy SAU `drill check`, vì lệnh ghi `k_ref`. Với mỗi tenant: xóa và dựng lại `k_ref` từ nguồn (`pf_party`, `pf_masterdata`), rồi so số dòng + SHA-256 theo quan hệ với một lần dựng độc lập (Go). Lệch sau dựng lại → hỏng. Lệch trước khi dựng chỉ được báo, vì `k_ref` trống hoặc cũ sau phục hồi là bình thường. Báo cáo: `kref-report.json`, `kref-report.md`.
+1. Sinh bí mật ngẫu nhiên trên runner (`scripts/gen-dev-secrets.sh`, không in ra), dựng `postgres` + pgBackRest từ [docker-compose.backup.yml](../../deploy/compose/docker-compose.backup.yml) dưới dự án compose riêng `agrigreen-drill`, `migrate bootstrap` + `up` + `maintain`.
+2. Dữ liệu mẫu: `drill.sample` (mặc định 200 000 dòng, `AG_DRILL_ROWS`) và 200 dòng sổ chuỗi băm `pf_coop.location_access` (20 luồng).
+3. **Sao lưu do bộ lập lịch chạy** — đặt `AG_BACKUP_SCHEDULE_AT` = giờ hiện tại để bộ lập lịch chạy bù ngay, đúng đường production (`stanza-create` → full → `check`), chờ chỉ số `agrigreen_backup_last_run_success 1`.
+4. Ghi thêm SAU sao lưu (sổ + bảng mẫu), `pg_switch_wal()`, chờ WAL được lưu trữ — phần này phải phục hồi đủ. Chụp **dấu vân tay** mọi bảng thường của mọi database (số dòng + md5 nội dung từng dòng).
+5. Ghi `drill.canary` mỗi 2 giây trong 150 giây (`AG_DRILL_CANARY_SECONDS`) rồi **sự cố**: `kill -9` postgres, xóa volume dữ liệu.
+6. Phục hồi: `pgbackrest-restore` (kho gắn **chỉ đọc**) vào volume rỗng, `--type=default` (phát lại tới cuối WAL đã lưu trữ), khởi động, chờ DB thoát chế độ phục hồi và nhận ghi.
+7. Kiểm: dấu vân tay trùng khớp, `migrate verify`, `migrate verify-chains` (chuỗi băm sổ liền qua mốc sao lưu), canary còn lại > 0.
 
-> Workflow **chưa chạy được trên máy dựng** (Windows, không Docker). Tệp đã kiểm cú pháp YAML; logic `drill`/`objsync` được kiểm bằng kiểm thử Go trên PostgreSQL thật (`TestDrillEndToEndAndDetectsCorruption`, `internal/shared/objsync`). Lần chạy đầu trên GitHub là nơi kiểm chứng phần Docker (pgBackRest, kcadm, SeaweedFS thứ hai).
+**RPO** = thời điểm sự cố − `written_at` của canary cuối còn lại sau phục hồi (phần mất là WAL chưa kịp lưu trữ, tối đa ~`archive_timeout` = 60 giây). **RTO** = từ sự cố tới khi DB nhận ghi (gồm `pgbackrest restore`, phát lại WAL, khởi động). Ngưỡng 3600 / 7200 giây; sai một kiểm → workflow đỏ.
 
-## Các kiểm của `drill check`
+Biên bản: artifact `restore-drill-report` (`restore-drill.json`, `restore-drill.md`, giữ 90 ngày) và tóm tắt ở trang run. Không có dữ liệu cá nhân, không có bí mật.
 
-| Kiểm | Theo cụm | Đạt khi | Phát hiện được |
-|---|---|---|---|
-| `row_counts` | pf, mkg, vault | số dòng mọi bảng (bảng cha phân vùng) bằng manifest | mất/thừa dòng, thiếu bảng |
-| `param_set_hash` | pf | SHA-256 dạng chuẩn của `pf_masterdata.param_approved` (tenant, khóa, phiên bản, giá trị, đơn vị, hiệu lực, văn bản, bản bù, `row_hash`) bằng manifest | tham số đã duyệt bị sửa |
-| `verify_chains` | mọi cụm | `shared.verify_chain` mọi chuỗi + đầu chuỗi khớp `chain_head` | sửa/xóa dòng sổ |
-| `balance_recompute` | pf | tính lại (hàm thuần FN-09 của module mechanization) các dòng của ≤ 20 lần cân đối mới nhất từ đầu vào đã lưu — từng cột `required`, `required_whole`, `coverage_pct`, `gap`, `status` khớp; `result_count`, `status_counts` khớp | kết quả cân đối bị sửa; quy tắc đổi mà không nâng `rule_version` |
-| `object_checksums` | — | đọc lại **nội dung** mọi đối tượng trong manifest kiểm kê, SHA-256 + kích thước khớp | đối tượng thiếu/hỏng |
-| `anchor_signature` | mọi cụm | neo mới nhất trong `shared.chain_anchor` = ngày trong manifest DB; manifest `anchors/<cụm>/<ngày>.json` qua kiểm chữ ký Ed25519 bằng `AG_ANCHOR_PUBLIC_KEY`; từng đầu chuỗi đã neo khớp `chain_anchor` và `row_hash` của dòng `seq` trong bảng sổ | manifest giả/khóa khác, neo bị sửa, sổ bị viết lại cả chuỗi |
+Chạy trên máy khác ngoài CI (máy sạch, có Docker + Go + jq):
 
-Báo cáo: JSON `ag.restore-drill-report.v1`, mỗi kiểm có `status` (`pass`/`fail`/`skip`), `detail`, `issues` (≤ 50 dòng; chỉ tên bảng, mã tham chiếu, băm — **không có dữ liệu cá nhân**). Mã thoát 0 đạt, 1 có kiểm hỏng, 2 sai cấu hình. `-strict`: kiểm bị bỏ qua (thiếu kho, thiếu khóa, chưa có lần cân đối) cũng là không đạt — dùng trong CI và diễn tập quý.
+```bash
+AG_DRILL_CONFIRM=xoa-moi-truong-dien-tap bash scripts/restore-drill.sh
+```
 
-`-ignore-tables schema.bảng,…` chỉ dùng khi biết chắc có tiến trình ghi hợp lệ sau lúc chụp (ghi vào biên bản diễn tập).
+Kịch bản từ chối chạy ngoài CI khi đã có volume `agrigreen-backup-pgbackrest` (không đè kho sao lưu của môi trường dev) và xóa mọi volume của dự án `agrigreen-drill` khi xong.
+
+Giới hạn của lớp CI: dữ liệu mẫu nhỏ, kho pgBackRest là volume cục bộ (không phải S3 trong lãnh thổ), không phục hồi kho đối tượng (kiểm bằng kiểm thử Go của `cmd/objsync` và `internal/shared/objsync`). RTO thật phụ thuộc dung lượng DB và băng thông tới kho — chỉ diễn tập quý cho số dùng được để cam kết.
 
 ## Diễn tập quý (thủ công, môi trường sạch)
 
-1. Cấp một môi trường **mới** (cụm DB, kho đối tượng trống) cùng cấu hình production; không dùng lại môi trường đang chạy.
-2. Phục hồi PostgreSQL từ kho pgBackRest bằng danh tính phục hồi (repo chỉ đọc), mục tiêu mới nhất hoặc `--type=time --target=…`.
-3. `objsync restore -manifest <khóa hoặc latest>` với restore-reader.
-4. `drill check -manifest <db-manifest của lần sao lưu> -strict -report báo-cáo.json` với `AG_ANCHOR_PUBLIC_KEY` lấy từ **kênh công bố riêng** (không suy từ khóa ký).
-4b. Thứ tự §34: nguồn trước, `k_ref` sau. Chạy `drill kref -confirm-copy -report kref.json`, với `AG_DB_URL` của cụm pf và mật khẩu của `app_worker`, `party_app`, `masterdata_app`, `ag_ops_jobs`. Trên môi trường đã phục hồi thật (không phải bản sao diễn tập), dùng `worker -kref-rebuild`. Dịch vụ đọc qua RLS phạm vi chỉ mở khi `ag_k_ref_lag_seconds` dưới ngưỡng.
-5. Ghi biên bản: thời gian phục hồi (RTO), điểm phục hồi (RPO), báo cáo JSON, ai thực hiện. Kiểm hỏng → xử lý như sự cố P1 ([verify-chains.md](verify-chains.md)).
+Mỗi quý, và sau mỗi thay đổi lớn về hạ tầng sao lưu. Người thực hiện: Admin vận hành; người chứng kiến: đại diện chủ đầu tư hoặc kỹ thuật bên thứ hai.
 
-`drill capture` phải chạy lúc sao lưu (production: ngay sau `pgbackrest backup`, trong cùng CronJob, lưu manifest vào kho sao lưu cạnh bản sao). Với sao lưu trong lúc hệ thống đang ghi, số dòng sau phục hồi đến thời điểm mục tiêu sẽ ≥ manifest; khi đó so theo bản chụp của đúng điểm phục hồi hoặc dùng `-ignore-tables` cho bảng đang ghi và ghi rõ trong biên bản.
+1. Cấp một môi trường **mới** (máy DB, volume trống) cùng cấu hình production; không dùng lại môi trường đang chạy. Ghi giờ bắt đầu (T0 — coi như lúc phát hiện sự cố).
+2. Chọn điểm phục hồi: mới nhất (`--type=default`) hoặc một thời điểm trong 30 ngày (`--type=time --target="YYYY-MM-DD HH:MM:SS+07"`). Ít nhất mỗi năm một lần phục hồi về mốc ~29 ngày trước để chứng minh thời gian giữ.
+3. Phục hồi PostgreSQL bằng danh tính phục hồi (repo chỉ đọc), khởi động, ghi giờ DB nhận ghi (T1). `objsync restore -manifest latest` với `restore-reader`; mã thoát phải 0.
+4. Kiểm: `migrate verify`, `migrate verify-chains` (mọi chuỗi liền), đối chiếu số dòng các bảng chính với số liệu lúc chọn điểm phục hồi, dựng ứng dụng và đăng nhập thử một tài khoản HTX, mở một vụ, xem một báo cáo. Ghi giờ hệ thống dùng được (T2).
+5. RPO = điểm phục hồi đạt được so với thời điểm mục tiêu (giao dịch cuối còn thấy); RTO = T2 − T0. Hủy môi trường diễn tập sau khi ký biên bản (dữ liệu thật — không giữ bản sao ngoài kiểm soát).
 
-## Biến môi trường của `drill`
+Kiểm hỏng → xử lý như sự cố P1 và diễn tập lại trong 2 tuần.
 
-| Biến | Ý nghĩa |
-|---|---|
-| `AG_PG_ADMIN_URL` | tài khoản đọc toàn cụm (superuser hoặc vai `BYPASSRLS` chỉ đọc); mọi truy vấn trong giao dịch READ ONLY |
-| `AG_S3_*` / `AG_OBJSTORE_DIR` | kho chính đã phục hồi |
-| `AG_BACKUP_S3_*` / `AG_BACKUP_OBJSTORE_DIR` | kho sao lưu, danh tính restore-reader (đọc manifest kiểm kê khi `-objects-manifest latest`) |
-| `AG_ANCHOR_PUBLIC_KEY` | khóa công khai Ed25519 tin cậy, base64 32 byte |
-| `AG_DB_SUFFIX` | hậu tố database (kiểm thử) |
+### Mẫu biên bản quý
+
+```markdown
+# Biên bản diễn tập phục hồi — Quý …/…
+
+- Thời gian: … (giờ VN) · Môi trường: … · Người thực hiện: … · Người chứng kiến: …
+- Bản sao lưu dùng: nhãn pgBackRest …, kho …; manifest objsync …
+- Điểm phục hồi mục tiêu: … · đạt được (giao dịch cuối): …
+
+| Chỉ số | Kết quả | Ngưỡng | Đạt |
+|---|---|---|---|
+| RPO | … phút | < 60 phút | |
+| RTO (T2 − T0) | … phút | < 120 phút | |
+| migrate verify / verify-chains | … | không lỗi | |
+| objsync restore (đối tượng / lỗi) | … / … | 0 lỗi | |
+| Kiểm nghiệp vụ (đăng nhập, mở vụ, báo cáo) | … | đạt | |
+
+Sự cố gặp phải và xử lý: …
+Việc cần làm sau diễn tập (người, hạn): …
+Ký: người thực hiện …, người chứng kiến …
+```
+
+Lưu biên bản cùng `pgbackrest info` và đầu ra JSON của `objsync restore` vào hồ sơ vận hành (ngoài repo).

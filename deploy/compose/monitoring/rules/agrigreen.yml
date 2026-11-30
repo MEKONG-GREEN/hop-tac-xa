@@ -1,0 +1,89 @@
+# Luật ghi + cảnh báo (AH-40 AC1–AC3). Kiểm: promtool check rules / promtool test rules agrigreen_test.yml (CI).
+# Giờ hành chính: 07:00–18:00 thứ Hai–thứ Bảy, giờ Việt Nam (UTC+7, không có giờ mùa hè) — tính bằng time()+25200.
+groups:
+  - name: agrigreen-uptime
+    interval: 30s
+    rules:
+      # 1 trong giờ hành chính; không có mẫu ngoài giờ.
+      - record: agrigreen:business_hours
+        expr: |
+          vector(1)
+            and on() (hour(vector(time() + 25200)) >= 7 < 18)
+            and on() (day_of_week(vector(time() + 25200)) >= 1)
+      # Kết quả probe phía người dùng, chỉ lấy mẫu trong giờ hành chính.
+      - record: agrigreen:probe_success:business
+        expr: max by (instance) (probe_success{job="blackbox", slo="user"}) and on() agrigreen:business_hours
+      # Tỉ lệ sẵn sàng giờ hành chính (trung bình các mẫu trong giờ), cửa sổ 30 ngày và 7 ngày.
+      - record: agrigreen:uptime_business:ratio_30d
+        expr: avg_over_time(agrigreen:probe_success:business[30d])
+      - record: agrigreen:uptime_business:ratio_7d
+        expr: avg_over_time(agrigreen:probe_success:business[7d])
+
+  - name: agrigreen-availability
+    rules:
+      - alert: DichVuNgung
+        expr: probe_success{job="blackbox"} == 0
+        for: 2m
+        labels: { severity: P1 }
+        annotations:
+          summary: "Dịch vụ {{ $labels.instance }} không phản hồi 2xx trong 2 phút"
+          runbook: docs/runbooks/monitoring.md#dịch-vụ-ngừng
+      - alert: KhongThuThapDuocChiSo
+        expr: up == 0
+        for: 5m
+        labels: { severity: P2 }
+        annotations:
+          summary: "Prometheus không thu thập được {{ $labels.job }} ({{ $labels.instance }}) trong 5 phút"
+          runbook: docs/runbooks/monitoring.md#không-thu-thập-được-chỉ-số
+      - alert: UptimeGioHanhChinhDuoiMucTieu
+        expr: agrigreen:uptime_business:ratio_30d < 0.995
+        for: 30m
+        labels: { severity: P2 }
+        annotations:
+          summary: "Sẵn sàng giờ hành chính 30 ngày của {{ $labels.instance }} là {{ $value | humanizePercentage }} (< 99,5%)"
+          runbook: docs/runbooks/monitoring.md#uptime-dưới-mục-tiêu
+
+  - name: agrigreen-backup
+    rules:
+      - alert: SaoLuuThatBai
+        expr: agrigreen_backup_last_run_success == 0
+        labels: { severity: P1 }
+        annotations:
+          summary: "Lần sao lưu full gần nhất thất bại — bộ lập lịch thử lại sau 30 phút"
+          runbook: docs/runbooks/backup.md#khi-lỗi
+      # Lịch 01:00 hằng ngày → quá 26 giờ không có bản thành công là lỡ một kỳ. Chưa từng có bản (0) cũng báo.
+      - alert: SaoLuuQuaHan
+        expr: |
+          time() - agrigreen_backup_last_success_timestamp_seconds > 26 * 3600
+            or on() absent(agrigreen_backup_last_success_timestamp_seconds)
+        for: 10m
+        labels: { severity: P1 }
+        annotations:
+          summary: "Không có bản sao lưu full thành công trong 26 giờ"
+          runbook: docs/runbooks/backup.md#khi-lỗi
+      - alert: BoLapLichSaoLuuNgung
+        expr: |
+          time() - agrigreen_backup_scheduler_heartbeat_timestamp_seconds > 300
+            or on() absent(agrigreen_backup_scheduler_heartbeat_timestamp_seconds)
+            or agrigreen_backup_scheduler_config_valid == 0
+        for: 5m
+        labels: { severity: P1 }
+        annotations:
+          summary: "Bộ lập lịch sao lưu không chạy hoặc cấu hình lịch sai"
+          runbook: docs/runbooks/backup.md#khi-lỗi
+      # Lần lưu trữ WAL gần nhất thất bại và kéo dài — RPO < 1 giờ cần WAL liên tục (Q-34).
+      - alert: LuuTruWALLoi
+        expr: |
+          agrigreen_wal_last_failed_timestamp_seconds > agrigreen_wal_last_archived_timestamp_seconds
+            or agrigreen_wal_stats_up == 0
+        for: 10m
+        labels: { severity: P1 }
+        annotations:
+          summary: "Lưu trữ WAL đang lỗi — điểm phục hồi không còn tiến, pg_wal tích tụ"
+          runbook: docs/runbooks/backup.md#khi-lỗi
+      - alert: SaoLuuKhoDoiTuongThatBai
+        expr: agrigreen_objsync_last_run_success == 0
+        labels: { severity: P2 }
+        annotations:
+          summary: "Lần objsync backup gần nhất thất bại"
+          runbook: docs/runbooks/backup.md#khi-lỗi
