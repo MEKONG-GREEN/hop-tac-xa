@@ -7,6 +7,7 @@ var assembly = map[string][]string{
 	"bootstrap-admin":  {"pf/accounts"},
 	"identity-vault":   {"vault/identity"},
 	"migrate":          {},
+	"objsync":          {},
 	"outbox-publisher": {},
 	"worker":           {"pf/accounts", "pf/apiclient", "pf/cooperative", "pf/cropcycle", "pf/kref", "pf/masterdata", "pf/mechanization", "pf/metering", "pf/metrics", "pf/mrv", "pf/notify", "pf/party", "pf/reports", "pf/sync", "pf/waterway", "pf/weather"},
 }

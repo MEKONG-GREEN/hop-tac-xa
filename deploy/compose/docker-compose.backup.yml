@@ -10,6 +10,9 @@
 #
 # - postgres: thêm pgBackRest (image deploy/compose/backup), archive_mode=on,
 #   archive_command đẩy WAL liên tục vào kho pgBackRest (volume riêng, mã hóa AES-256).
+#   AH-40: bộ lập lịch trong container chạy full HẰNG NGÀY lúc AG_BACKUP_SCHEDULE_AT (mặc định
+#   01:00 giờ VN), giữ 30 ngày (pgbackrest.conf), ghi chỉ số sao lưu/WAL vào volume
+#   backup-metrics cho giám sát (docker-compose.monitoring.yml).
 # - backup-s3 (+ backup-s3-init): kho S3 THỨ HAI cho bản sao kho đối tượng, danh
 #   tính riêng: backup-writer (chỉ cmd/objsync backup dùng) và restore-reader
 #   (chỉ đọc — objsync restore, drill check). Credential ghi sao lưu tách khỏi
@@ -41,7 +44,9 @@ services:
       - archive_timeout=60
     environment:
       PGBACKREST_REPO1_CIPHER_PASS: ${PGBACKREST_CIPHER_PASS:?chạy scripts/gen-dev-secrets --force (thiếu PGBACKREST_CIPHER_PASS)}
-    volumes: ["pgbackrest-repo:/var/lib/pgbackrest"]
+      # Rỗng = tắt lịch (vd diễn tập tự chạy backup). Giờ VN (ICT-7).
+      AG_BACKUP_SCHEDULE_AT: ${AG_BACKUP_SCHEDULE_AT-01:00}
+    volumes: ["pgbackrest-repo:/var/lib/pgbackrest", "backup-metrics:/var/lib/agrigreen-metrics"]
     # Container chạy một lần backup-s3-init phải có service chờ nó xong, nếu không
     # `compose up --wait` coi việc nó thoát (mã 0) là lỗi.
     depends_on:
@@ -126,6 +131,8 @@ services:
     restart: "no"
 
 volumes:
+  # Chỉ số Prometheus dạng textfile (không bí mật); node-exporter gắn chỉ đọc.
+  backup-metrics: {}
   pgbackrest-repo:
     external: true
     name: agrigreen-backup-pgbackrest

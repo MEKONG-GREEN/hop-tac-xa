@@ -51,6 +51,14 @@ jobs:
         run: go run ./tools/docscheck
       - name: mfaflagcheck — cờ demo tắt MFA Admin API chỉ được bật trong tệp triển khai demo
         run: go run ./tools/mfaflagcheck
+      - name: promtool — luật cảnh báo + uptime giờ hành chính (AH-40)
+        run: |
+          M="$PWD/deploy/compose/monitoring"
+          P="docker run --rm -v $M:/etc/prometheus:ro --entrypoint promtool prom/prometheus:v3.5.0"
+          $P check config /etc/prometheus/prometheus.yml
+          $P check rules --lint-fatal /etc/prometheus/rules/agrigreen.yml
+          docker run --rm -v "$M:/m:ro" -w /m/rules --entrypoint promtool prom/prometheus:v3.5.0 test rules agrigreen_test.yml
+          docker run --rm -v "$M:/c:ro" --entrypoint amtool prom/alertmanager:v0.28.1 check-config /c/alertmanager.yml
       - name: contractcheck — R-64, van công bố
         run: |
           BASE=""

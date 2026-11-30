@@ -62,5 +62,6 @@ deployment_units:
   - outbox-publisher
   - migrate
   - bootstrap-admin
+  - objsync          # AH-40: sao lưu/phục hồi kho đối tượng (không ghép module)
 frontends: [apps/web-htx]
 clients: [agrigreen-web-ops, agrigreen-accounts, agrigreen-api, agrigreen-seed, agrigreen-tms, agrigreen-htx-login]

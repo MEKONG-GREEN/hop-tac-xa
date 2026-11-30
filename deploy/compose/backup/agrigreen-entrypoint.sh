@@ -16,6 +16,10 @@ case "${1:-}" in
                 exit 78
             fi
         fi
+        # AH-40: lịch sao lưu chạy nền (tự chờ máy chủ sẵn sàng); không bật khi thiếu cấu hình lịch.
+        if [ -n "${AG_BACKUP_SCHEDULE_AT:-}" ]; then
+            /usr/local/bin/agrigreen-backup-scheduler.sh &
+        fi
         ;;
 esac
 exec /usr/local/bin/docker-entrypoint.sh "$@"

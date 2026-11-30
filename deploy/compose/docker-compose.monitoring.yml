@@ -1,0 +1,65 @@
+# Giám sát sẵn sàng + sao lưu cho Local/Dev/staging (AH-40 AC3). Tệp CHỒNG, dùng cùng docker-compose.yml và
+# docker-compose.backup.yml (chỉ số sao lưu/WAL đọc từ volume backup-metrics):
+#
+#   docker compose -f deploy/compose/docker-compose.yml -f deploy/compose/docker-compose.backup.yml \
+#     -f deploy/compose/docker-compose.monitoring.yml --profile backup --profile monitoring up -d --build --wait
+#
+# - blackbox-exporter: probe /readyz, trang web, Keycloak mỗi 30 giây (deploy/compose/monitoring/prometheus.yml).
+# - prometheus: luật cảnh báo + uptime giờ hành chính (monitoring/rules/agrigreen.yml, promtool test trong CI),
+#   giữ 35 ngày để tính cửa sổ 30 ngày. Giao diện http://127.0.0.1:9090.
+# - alertmanager: http://127.0.0.1:9093. Chưa cấu hình kênh gửi thì cảnh báo chỉ hiện ở giao diện (fail-closed).
+# - node-exporter: CHỈ bộ thu textfile, đọc chỉ số do bộ lập lịch sao lưu ghi (không thu chỉ số máy).
+# Runbook: docs/runbooks/monitoring.md.
+name: agrigreen
+
+x-monitoring: &monitoring
+  profiles: ["monitoring"]
+  read_only: true
+  security_opt: ["no-new-privileges:true"]
+  cap_drop: ["ALL"]
+  restart: unless-stopped
+
+services:
+  prometheus:
+    <<: *monitoring
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=35d
+      - --web.listen-address=:9090
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/rules:/etc/prometheus/rules:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    depends_on:
+      blackbox-exporter: { condition: service_started }
+      node-exporter: { condition: service_started }
+      alertmanager: { condition: service_started }
+
+  alertmanager:
+    <<: *monitoring
+    image: prom/alertmanager:v0.28.1
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager"]
+    volumes:
+      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - alertmanager-data:/alertmanager
+    ports: ["127.0.0.1:9093:9093"]
+
+  blackbox-exporter:
+    <<: *monitoring
+    image: prom/blackbox-exporter:v0.27.0
+    command: ["--config.file=/etc/blackbox/blackbox.yml"]
+    volumes: ["./monitoring/blackbox.yml:/etc/blackbox/blackbox.yml:ro"]
+
+  node-exporter:
+    <<: *monitoring
+    image: prom/node-exporter:v1.9.1
+    command: ["--collector.disable-defaults", "--collector.textfile", "--collector.textfile.directory=/metrics"]
+    volumes: ["backup-metrics:/metrics:ro"]
+
+volumes:
+  prometheus-data: {}
+  alertmanager-data: {}
+  backup-metrics: {}

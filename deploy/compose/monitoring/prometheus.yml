@@ -1,0 +1,43 @@
+# Prometheus cho Local/Dev/staging (AH-40 AC3): đo sẵn sàng bằng blackbox (30 giây/lần) + chỉ số sao lưu/WAL qua
+# node-exporter textfile. Luật cảnh báo + uptime giờ hành chính: rules/agrigreen.yml (kiểm bằng promtool, CI).
+# Production dùng cùng tệp luật; đích probe đổi sang địa chỉ công khai (HTTPS, AH-295).
+global:
+  scrape_interval: 30s
+  evaluation_interval: 30s
+
+rule_files: ["/etc/prometheus/rules/agrigreen.yml"]
+
+alerting:
+  alertmanagers:
+    - static_configs: [{ targets: ["alertmanager:9093"] }]
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs: [{ targets: ["localhost:9090"] }]
+
+  # Sẵn sàng phía người dùng (slo="user" — tính uptime ≥ 99,5% giờ hành chính) và nội bộ (slo="internal").
+  - job_name: blackbox
+    metrics_path: /probe
+    params: { module: [http_2xx] }
+    static_configs:
+      - targets:
+          - http://api-platform:8080/readyz
+          - http://web-htx:3000/
+          - http://keycloak:9000/health/ready
+        labels: { slo: user }
+      - targets:
+          - http://identity-vault:8090/readyz
+          - http://worker:8087/readyz
+          - http://outbox-publisher:8088/readyz
+        labels: { slo: internal }
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [__param_target]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox-exporter:9115
+
+  # Chỉ số sao lưu pgBackRest, WAL, objsync (textfile do bộ lập lịch ghi vào volume backup-metrics).
+  - job_name: backup
+    static_configs: [{ targets: ["node-exporter:9100"] }]
