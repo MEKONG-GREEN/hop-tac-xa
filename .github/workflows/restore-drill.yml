@@ -1,0 +1,51 @@
+# Diễn tập phục hồi PostgreSQL (AH-40 AC2): sao lưu full theo lịch → ghi thêm → sự cố (kill -9 + xóa volume) →
+# phục hồi + phát lại WAL → đối chiếu dữ liệu, đo RPO/RTO, biên bản ở artifact. Runbook: docs/runbooks/restore-drill.md.
+# Chạy hằng tuần, chạy tay, và trên PR chạm tới phần sao lưu/phục hồi.
+name: restore-drill
+
+on:
+  schedule:
+    - cron: "17 20 * * 0" # thứ Hai 03:17 giờ VN
+  workflow_dispatch:
+  pull_request:
+    branches: [main, dev, dev-agent]
+    paths:
+      - deploy/compose/backup/**
+      - deploy/compose/docker-compose.backup.yml
+      - deploy/compose/docker-compose.yml
+      - scripts/restore-drill.sh
+      - .github/workflows/restore-drill.yml
+      - cmd/migrate/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restore-drill-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  drill:
+    name: Diễn tập phục hồi (RPO < 1 giờ, RTO < 2 giờ)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      CI: "true"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with: { go-version-file: go.mod }
+      # Bí mật sinh ngẫu nhiên trên runner (deploy/compose/.env, gitignore), không in ra, mất khi runner kết thúc.
+      - name: Diễn tập
+        run: bash scripts/restore-drill.sh
+      - name: Biên bản
+        if: always()
+        run: |
+          if [ -f drill-report/restore-drill.md ]; then cat drill-report/restore-drill.md >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: restore-drill-report
+          path: drill-report/
+          if-no-files-found: warn
+          retention-days: 90
