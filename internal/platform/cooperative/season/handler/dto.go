@@ -282,6 +282,12 @@ func gpsOut(g domain.GPS) gpsDTO {
 	return gpsDTO{Lon: dec(g.Lon, 7), Lat: dec(g.Lat, 7), AccuracyM: dec(g.AccuracyM, 2), Source: g.Source}
 }
 
+// gpsSummary: AH-9 (NĐ 13/2023) — phản hồi vụ theo hộ và bản ghi việc không trả kinh độ/vĩ độ; tọa độ chỉ qua
+// GET …/seasons/{s}/locations có ghi nhật ký truy cập.
+func gpsSummary(g domain.GPS) gpsDTO {
+	return gpsDTO{AccuracyM: dec(g.AccuracyM, 2), Source: g.Source}
+}
+
 type inputDTO struct {
 	Name string `json:"name"`
 	Qty  string `json:"qty"`

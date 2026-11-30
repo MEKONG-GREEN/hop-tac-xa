@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -74,6 +75,25 @@ type fixture struct {
 	p5       uuid.UUID         // thửa thứ hai của h1
 	sopAdmin caller
 	approver caller
+	logs     *lockedBuffer // AH-9: log ứng dụng của máy chủ test (kiểm không lộ PII)
+}
+
+// lockedBuffer gom log của máy chủ test (nhiều goroutine ghi).
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -109,7 +129,9 @@ func newFixture(t *testing.T) *fixture {
 		Catalogs: f.catalogs, Farmers: f.farmers, Names: fakeNames{}}}
 	f.share.Grant(f.tenant, f.mkg, partyport.ShareKinds...) // ADR-0020: tenant chương trình → tenant MKG, mọi loại
 	f.mod.UseSharing(f.share, f.share)
-	log := telemetry.NewLogger("test", io.Discard)
+	f.logs = &lockedBuffer{}
+	log := telemetry.NewLogger("test", f.logs)
+	f.mod.svc.Log = log
 	appEng := httpx.NewEngine(log, 4<<20)
 	f.mod.RegisterApp(appEng.Group("/v1", httpx.Authenticate(iss.Verifier()), idempotency.Middleware(ops)))
 	adminEng := httpx.NewEngine(log, 4<<20)

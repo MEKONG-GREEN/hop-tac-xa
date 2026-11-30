@@ -10921,6 +10921,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cooperatives/{ref}/households/{household_ref}/seasons/{season_ref}/locations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+                household_ref: string;
+                season_ref: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Tọa độ GPS ghi nhận của vụ theo hộ, có ghi nhật ký truy cập (AH-9)
+         * @description Người xem được vụ (KHMV-FN-03-XEM R — Đại diện HTX, Thành viên HTX, Admin); HTX khác → 404. Trả các điểm GPS ghi nhận của vụ — sự kiện vụ (mở, sửa, khai báo, hoàn thành…), bản ghi việc hiện hành, khai báo sản lượng hiện hành. Mỗi lần gọi ghi một dòng vào sổ chỉ ghi thêm pf_coop.location_access (người xem, vụ, hộ, số điểm) trong cùng giao dịch — ghi sổ lỗi thì không trả tọa độ. Các phản hồi vụ và bản ghi việc khác không có lon/lat (NĐ 13/2023, thu gọn dữ liệu).
+         */
+        get: operations["householdSeasonLocations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/extension/khtc/periods/{id}/report": {
         parameters: {
             query?: never;
@@ -25582,6 +25606,7 @@ export interface components {
             closed_by?: string;
             /** @description Thiếu hoặc từ chối GPS, không suy diễn tọa độ thành xác minh ranh đất */
             gps_missing: boolean;
+            /** @description Nguồn và độ chính xác; lon/lat luôn null (AH-9, NĐ 13/2023) — tọa độ chỉ qua …/seasons/{s}/locations có ghi nhật ký truy cập */
             gps: components["schemas"]["CropGPS"];
             /** Format: uuid */
             opened_by: string;
@@ -25743,6 +25768,7 @@ export interface components {
                 unit: string;
             }[];
             gps_missing: boolean;
+            /** @description Nguồn và độ chính xác; lon/lat luôn null (AH-9) — tọa độ qua …/seasons/{s}/locations */
             gps: components["schemas"]["CropGPS"];
             /** Format: uuid */
             actor_ref: string;
@@ -52269,6 +52295,49 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             422: components["responses"]["Problem"];
+        };
+    };
+    householdSeasonLocations: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+                household_ref: string;
+                season_ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Các điểm GPS */
+            200: {
+                headers: {
+                    /** @description no-store */
+                    "Cache-Control"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** @enum {string} */
+                            kind: "season_event" | "task_record" | "harvest";
+                            /** Format: uuid */
+                            ref_id: string;
+                            /** Format: date-time */
+                            event_time: string;
+                            gps: components["schemas"]["CropGPS"];
+                            /** @description Hành động của sự kiện vụ */
+                            action: string | null;
+                            /** @description Việc của bản ghi */
+                            step_seq: number | null;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
         };
     };
     extensionKhtcReportGet: {

@@ -63,6 +63,8 @@ func (h Handler) RegisterApp(rg *gin.RouterGroup) {
 	rg.GET("/cooperatives/:ref/households/:household_ref/seasons/:season_ref/harvest/history", h.householdHarvestHistory)
 	// AH-152: tổng kết "Ghi lại vụ" và hoàn thành vụ theo hộ.
 	rg.GET("/cooperatives/:ref/households/:household_ref/seasons/:season_ref/summary", h.householdSeasonSummary)
+	// AH-9: tọa độ GPS ghi nhận của vụ, có ghi nhật ký truy cập (NĐ 13/2023).
+	rg.GET("/cooperatives/:ref/households/:household_ref/seasons/:season_ref/locations", h.householdSeasonLocations)
 	rg.POST("/cooperatives/:ref/households/:household_ref/seasons/:season_ref/close", h.closeHouseholdSeason)
 	rg.GET("/cooperatives/:ref/households/:household_ref/seasons/:season_ref/plan-history", h.householdPlanHistory)
 	rg.POST("/cooperatives/:ref/households/:household_ref/seasons", h.openHouseholdSeason)
