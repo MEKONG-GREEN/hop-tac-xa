@@ -223,7 +223,10 @@ describe("Màn Quy trình SOP (AH-8)", () => {
     await user.clear(within(dlg).getByLabelText("Tên SOP mới"));
     await user.type(within(dlg).getByLabelText("Tên SOP mới"), "Quy trình lúa thơm ST25");
     await user.click(within(dlg).getByRole("button", { name: "Nhân bản" }));
-    expect((await within(dlg).findByRole("alert")).textContent).toContain("Tên SOP này đã tồn tại, vui lòng chọn tên khác.");
+    // Lỗi chỉ vào ô tên (AH-308 AC4: errors[].field = name) và hộp lỗi chung.
+    const alerts = await within(dlg).findAllByRole("alert");
+    expect(alerts.length).toBeGreaterThan(0);
+    for (const a of alerts) expect(a.textContent).toContain("Tên SOP này đã tồn tại, vui lòng chọn tên khác.");
     await user.clear(within(dlg).getByLabelText("Tên SOP mới"));
     await user.type(within(dlg).getByLabelText("Tên SOP mới"), "Quy trình CLC cho OM18");
     await user.click(within(dlg).getByRole("button", { name: "Nhân bản" }));
@@ -355,5 +358,105 @@ describe("Màn Quy trình SOP (AH-8)", () => {
     await screen.findByRole("status");
     const all = sent.filter((s) => s.url.endsWith("/v1/cropcycle/sops"));
     expect(all.at(-1)!.key).not.toBe(creates[0]!.key);
+  });
+});
+
+// AH-308 (KH-04): Đại diện HTX dùng lại màn Quy trình SOP qua Application API — soạn SOP dùng chung, chỉ sửa SOP do
+// mình tạo; không có nhập Excel, gắn giống; không gọi Admin API.
+describe("Màn Quy trình SOP — Đại diện HTX (AH-308)", () => {
+  const appSent: { method: string; url: string }[] = [];
+  const adminCalls: string[] = [];
+  beforeEach(() => {
+    appSent.length = 0;
+    adminCalls.length = 0;
+    auth = {
+      api: createApiClient({
+        baseUrl: "http://mock",
+        getAccessToken: () => "mock.htx",
+        fetch: async (req) => {
+          appSent.push({ method: req.method, url: req.url });
+          return mockFetchNoDelay(req);
+        },
+      }),
+      adminApi: createAdminApiClient({
+        baseUrl: "http://mock",
+        getAccessToken: () => "mock.htx",
+        fetch: async (req) => {
+          adminCalls.push(`${req.method} ${req.url}`);
+          return mockAdminFetchNoDelay(req);
+        },
+      }),
+      principal: { roles: ["coop_manager"], mfa: false, subject: "mock-htx-0001" } as typeof auth.principal,
+    };
+  });
+
+  it("thư viện đọc ở chế độ soạn của Application API: thấy SOP đang áp dụng, không thấy nháp của Admin; không có nhập Excel, gắn giống", async () => {
+    render(<SopScreen />);
+    const lib = await screen.findByRole("region", { name: "Thư viện SOP" });
+    expect(await within(lib).findByText("Quy trình lúa chất lượng cao, phát thải thấp")).toBeTruthy();
+    // Chưa có SOP của mình → chỉ SOP đang áp dụng của người khác (không nháp, không đã ngừng).
+    const rows = [...lib.querySelectorAll("tbody tr")];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const r of rows) expect(r.textContent).toContain("Đang áp dụng");
+    expect(screen.getByRole("button", { name: /Soạn SOP/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Nhập từ Excel/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: /Gắn giống lúa/ })).toBeNull();
+    expect(appSent.some((r) => r.method === "GET" && r.url.includes("/v1/cropcycle/sops?") && r.url.includes("view=authoring"))).toBe(true);
+    expect(adminCalls).toEqual([]);
+  });
+
+  it("AC2: SOP do Admin soạn — chỉ xem và nhân bản; không có sửa, phiên bản mới, ngừng áp dụng, xóa", async () => {
+    render(<SopScreen />);
+    await openLibraryItem("Quy trình lúa chất lượng cao, phát thải thấp");
+    expect(screen.getByRole("button", { name: "Nhân bản" })).toBeTruthy();
+    for (const name of ["Lưu nháp", "Phát hành", "Tạo phiên bản mới", "Ngừng áp dụng", "Xóa"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.getByText(/SOP này do người khác tạo/)).toBeTruthy();
+    expect(screen.getByLabelText(/Tên SOP/)).toHaveProperty("disabled", true);
+    expect(adminCalls).toEqual([]);
+  });
+
+  it("AC1: Đại diện HTX soạn SOP của mình qua Application API → Nháp, có Phát hành, Xóa; xóa được SOP của mình", async () => {
+    render(<SopScreen />);
+    await openNew();
+    await fillInfo("SOP của Đại diện HTX AH-308");
+    await user.click(screen.getByRole("button", { name: "Lưu nháp" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Đã lưu nháp");
+    const create = appSent.find((r) => r.method === "POST" && r.url.endsWith("/v1/cropcycle/sops"));
+    expect(create).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Phát hành" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Xóa" })).toBeTruthy();
+    expect(screen.getByLabelText(/Tên SOP/)).toHaveProperty("disabled", false);
+    await user.click(screen.getByRole("button", { name: "Xóa" }));
+    const dlg = await screen.findByRole("dialog");
+    await user.click(within(dlg).getByRole("button", { name: "Xóa" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Đã xóa SOP nháp");
+    expect(appSent.some((r) => r.method === "POST" && r.url.endsWith("/delete"))).toBe(true);
+    expect(adminCalls).toEqual([]);
+  });
+
+  it("AC4: tên trùng → máy chủ từ chối, lỗi hiện ở ô Tên SOP", async () => {
+    render(<SopScreen />);
+    await openNew();
+    await fillInfo("Quy trình lúa thơm ST25");
+    await user.click(screen.getByRole("button", { name: "Lưu nháp" }));
+    await waitFor(() => expect(screen.getByLabelText(/Tên SOP/).getAttribute("aria-invalid")).toBe("true"));
+    expect(screen.getAllByText("Tên SOP này đã tồn tại, vui lòng chọn tên khác.").length).toBeGreaterThan(0);
+  });
+
+  it("Nhân bản SOP của Admin → bản nháp của mình, sửa được", async () => {
+    render(<SopScreen />);
+    await openLibraryItem("Quy trình lúa chất lượng cao, phát thải thấp");
+    await user.click(screen.getByRole("button", { name: "Nhân bản" }));
+    const dlg = await screen.findByRole("dialog");
+    const name = within(dlg).getByLabelText("Tên SOP mới");
+    await user.clear(name);
+    await user.type(name, "Bản sao CLC của Đại diện HTX");
+    await user.click(within(dlg).getByRole("button", { name: "Nhân bản" }));
+    expect((await screen.findByRole("status")).textContent).toContain("Đã nhân bản");
+    expect(screen.getByRole("button", { name: "Lưu nháp" })).toBeTruthy();
+    expect(screen.getByLabelText(/Tên SOP/)).toHaveProperty("value", "Bản sao CLC của Đại diện HTX");
+    expect(adminCalls).toEqual([]);
   });
 });

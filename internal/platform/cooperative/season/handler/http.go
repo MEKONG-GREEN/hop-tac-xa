@@ -1,5 +1,5 @@
 // Package handler: HTTP (Gin) của vụ mùa pf/cooperative (W3.3, chuyển từ pf/cropcycle — đường dẫn /v1/cropcycle/* giữ nguyên) — Application API (App HTX, KN
-// chỉ đọc) và Admin API (soạn/phát hành SOP, dựng lại bảng chiếu).
+// chỉ đọc, Đại diện HTX soạn SOP — AH-308) và Admin API (soạn/phát hành SOP, dựng lại bảng chiếu).
 package handler
 
 import (
@@ -75,6 +75,17 @@ func (h Handler) RegisterApp(rg *gin.RouterGroup) {
 	rg.GET("/cropcycle/sops/:ref", h.getSOP(false))
 	rg.GET("/cropcycle/sop-versions/:id", h.getVersion(false))
 	rg.GET("/cropcycle/variety-bindings", h.bindings)
+	// AH-308 (KH-04): Đại diện HTX soạn, phát hành SOP vào danh mục dùng chung qua Application API (không cần MFA của
+	// Admin API) — cùng đường dẫn và thân request với Admin API; đọc ở chế độ soạn bằng ?view=authoring. Nhập SOP từ
+	// Excel và gắn giống ↔ SOP chỉ có ở Admin API.
+	rg.POST("/cropcycle/sops", h.createSOP)
+	rg.POST("/cropcycle/sops/:ref/info", h.updateSOPInfo)
+	rg.POST("/cropcycle/sops/:ref/versions", h.newVersion)
+	rg.POST("/cropcycle/sops/:ref/clone", h.cloneSOP)
+	rg.POST("/cropcycle/sops/:ref/retire", h.retireSOP)
+	rg.POST("/cropcycle/sops/:ref/delete", h.deleteSOP)
+	rg.POST("/cropcycle/sop-versions/:id/steps", h.updateDraft)
+	rg.POST("/cropcycle/sop-versions/:id/publish", h.publish)
 
 	rg.POST("/cropcycle/seasons", h.openSeason)
 	rg.POST("/cropcycle/seasons/bulk-open", h.bulkOpen)
@@ -282,13 +293,33 @@ func (g *gpsReq) gps() domain.GPS {
 // SOP
 // ---------------------------------------------------------------------------
 
+// sopRead chọn cách đọc SOP: Admin API đọc mọi mẫu; Application API đọc mẫu đã phát hành, hoặc chế độ soạn khi có
+// ?view=authoring (AH-308). Giá trị view khác → 422 theo trường.
+func sopRead(c *gin.Context, admin bool) (app.SOPRead, bool) {
+	if admin {
+		return app.SOPReadAdmin, true
+	}
+	switch c.Query("view") {
+	case "":
+		return app.SOPReadApp, true
+	case "authoring":
+		return app.SOPReadAuthor, true
+	}
+	httpx.Fail(c, problem.Validation.WithField("view", "chỉ nhận authoring"))
+	return 0, false
+}
+
 func (h Handler) listSOPs(admin bool) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		after, limit, ok := cursor(c)
 		if !ok {
 			return
 		}
-		pg, err := h.Svc.ListSOPs(c.Request.Context(), app.SOPListInput{Status: c.Query("status"), Admin: admin, After: after, Limit: limit})
+		mode, ok := sopRead(c, admin)
+		if !ok {
+			return
+		}
+		pg, err := h.Svc.ListSOPs(c.Request.Context(), app.SOPListInput{Status: c.Query("status"), Mode: mode, After: after, Limit: limit})
 		if err != nil {
 			httpx.Fail(c, err)
 			return
@@ -307,7 +338,11 @@ func (h Handler) getSOP(admin bool) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		v, err := h.Svc.GetSOP(c.Request.Context(), ref, admin)
+		mode, ok := sopRead(c, admin)
+		if !ok {
+			return
+		}
+		v, err := h.Svc.GetSOP(c.Request.Context(), ref, mode)
 		if err != nil {
 			httpx.Fail(c, err)
 			return
@@ -322,7 +357,11 @@ func (h Handler) getVersion(admin bool) gin.HandlerFunc {
 		if !ok {
 			return
 		}
-		v, t, err := h.Svc.GetSOPVersion(c.Request.Context(), id, admin)
+		mode, ok := sopRead(c, admin)
+		if !ok {
+			return
+		}
+		v, t, err := h.Svc.GetSOPVersion(c.Request.Context(), id, mode)
 		if err != nil {
 			httpx.Fail(c, err)
 			return

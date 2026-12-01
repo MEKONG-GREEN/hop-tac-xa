@@ -405,7 +405,7 @@ Cổng `geo.GpsLog.RecordFix` (module khác gọi, không qua HTTP) trả lỗi 
 | HTTP | code | Ý nghĩa |
 |---|---|---|
 | 404 | `cropcycle.sop_not_found` | pf/cropcycle: không có mẫu/phiên bản SOP, hoặc (Application API) mẫu chưa ban hành / mẫu riêng của HTX khác |
-| 409 | `cropcycle.sop_name_taken` | pf/cropcycle: "Tên SOP này đã tồn tại, vui lòng chọn tên khác." — so tên đã chuẩn hóa (chữ thường, gộp khoảng trắng), kể cả khi nhân bản (HTX US-CAT-01 AC-6, US-CAT-03 AC-3) |
+| 409 | `cropcycle.sop_name_taken` | pf/cropcycle: "Tên SOP này đã tồn tại, vui lòng chọn tên khác." — so tên đã chuẩn hóa (chữ thường, gộp khoảng trắng), kể cả khi nhân bản (HTX US-CAT-01 AC-6, US-CAT-03 AC-3); `errors[].field` = `name` (AH-308 AC4) |
 | 409 | `cropcycle.sop_code_taken` | pf/cropcycle: mã mẫu SOP đã dùng |
 | 422 | `cropcycle.sop_step_order` | pf/cropcycle: "Thứ tự bước không hợp lệ, vui lòng kiểm tra lại." — thứ tự giai đoạn (`stages[i].seq`), việc (`steps[j].seq`, `stage_seq` không giảm) hoặc `task_seq` trong giai đoạn không liên tục 1..n; `errors[].field` chỉ rõ trường sai (HTX US-CAT-01 AC-6, AH-8) |
 | 422 | `cropcycle.sop_harvest_step_missing` | pf/cropcycle: phát hành quy trình không có việc loại `thu_hoach` |

@@ -23,11 +23,63 @@ import (
 )
 
 // Vai soạn và phát hành SOP (Admin API): phát hành là một bước của vai soạn (AH-8, thay luật R-56 cũ của SOP).
+// Nhập SOP từ Excel và gắn giống ↔ SOP chỉ thuộc các vai này. Đại diện HTX soạn SOP theo dòng KHMV-FN-01-SOP của
+// ma trận (AH-308) — xem sopAuthorAccess.
 var (
-	sopAuthorRoles  = []string{port.RoleSOPAdmin, authz.RolePlatformAdmin}
-	sopPublishRoles = sopAuthorRoles
-	sopAdminRead    = []string{port.RoleSOPAdmin, authz.RoleParamApprover, authz.RolePlatformAdmin}
+	sopAuthorRoles = []string{port.RoleSOPAdmin, authz.RolePlatformAdmin}
+	sopAdminRead   = []string{port.RoleSOPAdmin, authz.RoleParamApprover, authz.RolePlatformAdmin}
 )
+
+// sopAuthor là người gọi được soạn SOP. own: chỉ sửa, tạo phiên bản, phát hành, ngừng áp dụng, xóa SOP do chính mình
+// tạo (Đại diện HTX — AH-308 AC2); SOP của tài khoản đã khóa hoặc đã nghỉ do Admin sửa.
+type sopAuthor struct {
+	p   authz.Principal
+	own bool
+}
+
+// sopAuthorAccess kiểm người gọi được thao tác act với SOP: vai soạn SOP (sop_admin, platform_admin) toàn quyền như
+// trước; tài khoản có vai ma trận theo dòng KHMV-FN-01-SOP của vai đang có hiệu lực (Đại diện HTX: CRUD trên SOP của
+// mình; Thành viên HTX: chỉ xem). Vai khác → 403 forbidden.
+func sopAuthorAccess(ctx context.Context, act htxroles.Action) (sopAuthor, error) {
+	p, ok := authz.FromContext(ctx)
+	if !ok {
+		return sopAuthor{}, problem.Unauthenticated
+	}
+	if slices.ContainsFunc(sopAuthorRoles, p.Has) {
+		return sopAuthor{p: p}, nil
+	}
+	eff := htxroles.Effective(p.Has)
+	if eff == "" || !htxroles.Can(eff, fnSOPAuthor, act) {
+		return sopAuthor{}, problem.Forbidden
+	}
+	own := eff != htxroles.Admin
+	// KH-02: Đại diện HTX chưa gắn HTX (thiếu org_ref) không ghi gì — fail-closed như matrixAccess.
+	if own && p.OrgRef == uuid.Nil {
+		return sopAuthor{}, problem.Forbidden
+	}
+	return sopAuthor{p: p, own: own}, nil
+}
+
+// owns kiểm người gọi được sửa SOP t: Đại diện HTX chỉ SOP do chính mình tạo (created_by), không thì 403
+// cropcycle.sop_not_owner.
+func (a sopAuthor) owns(t store.Template) error {
+	if a.own && t.CreatedBy != a.p.ActorRef {
+		return ErrSOPNotOwner
+	}
+	return nil
+}
+
+// sees cho biết người gọi đọc được SOP t ở chế độ soạn: SOP của mình (mọi trạng thái), SOP người khác đã phát hành
+// nhìn thấy được (hệ thống hoặc riêng của HTX mình).
+func (a sopAuthor) sees(t store.Template) bool {
+	return !a.own || t.CreatedBy == a.p.ActorRef ||
+		(t.PublishedVersion != nil && (t.Scope == domain.ScopeSystem || t.CooperativeRef == a.p.OrgRef))
+}
+
+// errSOPNameTaken: tên trùng, chỉ vào ô tên (AH-308 AC4).
+func errSOPNameTaken() error {
+	return ErrSOPNameTaken.WithField("name", "Tên SOP này đã tồn tại, vui lòng chọn tên khác.")
+}
 
 // MaxAnchorNameLen là độ dài tối đa của tên mốc gốc.
 const MaxAnchorNameLen = 100
@@ -192,11 +244,16 @@ func (s *Service) prepareContent(ctx context.Context, stages []domain.Stage, ste
 	return c, nil
 }
 
-// CreateSOP tạo mẫu SOP (nháp) — sop_admin.
+// CreateSOP tạo mẫu SOP (nháp) — vai soạn SOP, hoặc Đại diện HTX (AH-308): SOP của Đại diện HTX luôn là SOP hệ thống
+// (danh mục dùng chung, không gắn HTX) bất kể phạm vi gửi lên.
 func (s *Service) CreateSOP(ctx context.Context, in CreateSOPInput) (SOPView, error) {
-	p, err := authz.Require(ctx, sopAuthorRoles...)
+	a, err := sopAuthorAccess(ctx, htxroles.Create)
 	if err != nil {
 		return SOPView{}, err
+	}
+	p := a.p
+	if a.own {
+		in.Scope, in.CooperativeRef = domain.ScopeSystem, uuid.Nil
 	}
 	ref := ids.New()
 	if strings.TrimSpace(in.Code) == "" {
@@ -241,7 +298,7 @@ func insertTemplate(ctx context.Context, tx pgx.Tx, tid uuid.UUID, t store.Templ
 		return err
 	}
 	if nameTaken {
-		return ErrSOPNameTaken
+		return errSOPNameTaken()
 	}
 	if codeTaken {
 		return ErrSOPCodeTaken
@@ -249,7 +306,7 @@ func insertTemplate(ctx context.Context, tx pgx.Tx, tid uuid.UUID, t store.Templ
 	err = store.InsertTemplate(ctx, tx, tid, t)
 	switch {
 	case isUnique(err, "sop_template_name_live"):
-		return ErrSOPNameTaken
+		return errSOPNameTaken()
 	case isUnique(err, "sop_template_code_live"):
 		return ErrSOPCodeTaken
 	}
@@ -283,10 +340,11 @@ type NewVersionInput struct {
 
 // NewVersion tạo bản nháp phiên bản mới của mẫu (phiên bản đã phát hành bất biến — BR-07).
 func (s *Service) NewVersion(ctx context.Context, in NewVersionInput) (SOPView, error) {
-	p, err := authz.Require(ctx, sopAuthorRoles...)
+	a, err := sopAuthorAccess(ctx, htxroles.Update)
 	if err != nil {
 		return SOPView{}, err
 	}
+	p := a.p
 	var content domain.Content
 	if !in.CopySteps {
 		if content, err = s.prepareContent(ctx, in.Stages, in.Steps); err != nil {
@@ -305,6 +363,9 @@ func (s *Service) NewVersion(ctx context.Context, in NewVersionInput) (SOPView, 
 		}
 		if t == nil {
 			return ErrSOPNotFound
+		}
+		if err := a.owns(*t); err != nil {
+			return err
 		}
 		if t.Status == domain.TemplateRetired {
 			return ErrSOPState.WithDetail("mẫu đã ngừng dùng")
@@ -336,10 +397,11 @@ func (s *Service) NewVersion(ctx context.Context, in NewVersionInput) (SOPView, 
 
 // UpdateDraft thay giai đoạn và việc của bản nháp (HTX US-CAT-01 AC-1, AC-6).
 func (s *Service) UpdateDraft(ctx context.Context, versionID uuid.UUID, in domain.Content, changeNote string) (SOPView, error) {
-	p, err := authz.Require(ctx, sopAuthorRoles...)
+	a, err := sopAuthorAccess(ctx, htxroles.Update)
 	if err != nil {
 		return SOPView{}, err
 	}
+	p := a.p
 	content, err := s.prepareContent(ctx, in.Stages, in.Steps)
 	if err != nil {
 		return SOPView{}, err
@@ -362,6 +424,8 @@ func (s *Service) UpdateDraft(ctx context.Context, versionID uuid.UUID, in domai
 			return err
 		} else if t == nil {
 			return ErrSOPNotFound
+		} else if err := a.owns(*t); err != nil {
+			return err
 		}
 		if v.Status != domain.VersionDraft {
 			return ErrSOPState.WithDetail("phiên bản đã phát hành không sửa được — tạo phiên bản mới")
@@ -388,10 +452,11 @@ func (s *Service) checkLiveCatalog(ctx context.Context, t store.Template, steps 
 // Thu hoạch cuối với cửa sổ ngày (EX-05, Q-06). Phát pf.cropcycle.sop.published trong cùng giao dịch.
 // Tra danh mục (I/O) nằm ngoài transaction: đọc → kiểm danh mục → khóa và ghi, UpdatedAt đổi giữa chừng thì từ chối.
 func (s *Service) PublishSOP(ctx context.Context, versionID uuid.UUID) (SOPView, error) {
-	p, err := authz.Require(ctx, sopPublishRoles...)
+	a, err := sopAuthorAccess(ctx, htxroles.Update)
 	if err != nil {
 		return SOPView{}, err
 	}
+	p := a.p
 	var seen *store.Version
 	var tpl *store.Template
 	err = s.inTx(ctx, p.TenantID, func(tx pgx.Tx) error {
@@ -413,6 +478,9 @@ func (s *Service) PublishSOP(ctx context.Context, versionID uuid.UUID) (SOPView,
 	}
 	if tpl == nil {
 		return SOPView{}, ErrSOPNotFound
+	}
+	if err := a.owns(*tpl); err != nil {
+		return SOPView{}, err
 	}
 	if err := s.checkLiveCatalog(ctx, *tpl, seen.Steps); err != nil {
 		return SOPView{}, err
@@ -488,11 +556,13 @@ type CloneInput struct {
 // CloneSOP tạo mẫu mới giữ nguyên toàn bộ bước và thứ tự của phiên bản nguồn
 // (bản đã phát hành mới nhất, không có thì bản mới nhất); bản sao là nháp, tên
 // phải khác mọi mẫu (AC-3); sửa bản sao không đổi nguồn (AC-2 — dòng khác).
+// Đại diện HTX (AH-308) nhân bản được SOP của mình hoặc SOP đã phát hành nhìn thấy được; bản sao luôn là SOP hệ thống.
 func (s *Service) CloneSOP(ctx context.Context, in CloneInput) (SOPView, error) {
-	p, err := authz.Require(ctx, sopAuthorRoles...)
+	a, err := sopAuthorAccess(ctx, htxroles.Create)
 	if err != nil {
 		return SOPView{}, err
 	}
+	p := a.p
 	var src *store.Template
 	var ver *store.Version
 	err = s.inTx(ctx, p.TenantID, func(tx pgx.Tx) error {
@@ -513,7 +583,7 @@ func (s *Service) CloneSOP(ctx context.Context, in CloneInput) (SOPView, error) 
 	if err != nil {
 		return SOPView{}, err
 	}
-	if src == nil {
+	if src == nil || !a.sees(*src) {
 		return SOPView{}, ErrSOPNotFound
 	}
 	ref := ids.New()
@@ -522,6 +592,9 @@ func (s *Service) CloneSOP(ctx context.Context, in CloneInput) (SOPView, error) 
 		Scope:      in.Scope, CooperativeRef: in.CooperativeRef, Standard: src.Standard, Description: src.Description}
 	if ci.Scope == "" {
 		ci.Scope, ci.CooperativeRef = src.Scope, src.CooperativeRef
+	}
+	if a.own {
+		ci.Scope, ci.CooperativeRef = domain.ScopeSystem, uuid.Nil
 	}
 	if strings.TrimSpace(ci.Code) == "" {
 		ci.Code = autoSOPCode(ref)
@@ -566,10 +639,11 @@ type SOPInfoInput struct {
 // UpdateSOPInfo sửa thông tin chung (tên, loại cây, giống, tên mốc gốc) của mẫu chưa phát hành lần nào.
 // Mẫu đã phát hành: thông tin chung không đổi, nội dung sửa bằng phiên bản mới.
 func (s *Service) UpdateSOPInfo(ctx context.Context, ref uuid.UUID, in SOPInfoInput) (SOPView, error) {
-	p, err := authz.Require(ctx, sopAuthorRoles...)
+	a, err := sopAuthorAccess(ctx, htxroles.Update)
 	if err != nil {
 		return SOPView{}, err
 	}
+	p := a.p
 	if err := cleanTemplateInfo(&in.Name, &in.Crop, &in.VarietyCode, &in.AnchorName); err != nil {
 		return SOPView{}, err
 	}
@@ -585,6 +659,9 @@ func (s *Service) UpdateSOPInfo(ctx context.Context, ref uuid.UUID, in SOPInfoIn
 		if t == nil {
 			return ErrSOPNotFound
 		}
+		if err := a.owns(*t); err != nil {
+			return err
+		}
 		if t.Status != domain.TemplateDraft || t.PublishedVersion != nil {
 			return ErrSOPState.WithDetail("SOP đã phát hành — thông tin chung không đổi; nội dung sửa bằng phiên bản mới")
 		}
@@ -594,12 +671,12 @@ func (s *Service) UpdateSOPInfo(ctx context.Context, ref uuid.UUID, in SOPInfoIn
 			return err
 		}
 		if taken {
-			return ErrSOPNameTaken
+			return errSOPNameTaken()
 		}
 		t.Name, t.NameKey, t.Crop, t.VarietyCode, t.AnchorName = in.Name, key, in.Crop, in.VarietyCode, in.AnchorName
 		err = store.UpdateTemplateInfo(ctx, tx, *t)
 		if isUnique(err, "sop_template_name_live") {
-			return ErrSOPNameTaken
+			return errSOPNameTaken()
 		}
 		if err != nil {
 			return err
@@ -611,10 +688,11 @@ func (s *Service) UpdateSOPInfo(ctx context.Context, ref uuid.UUID, in SOPInfoIn
 
 // RetireSOP ngừng dùng mẫu (không xóa — HTX US-CAT-01 AC-2): vụ đã ghim vẫn giữ phiên bản.
 func (s *Service) RetireSOP(ctx context.Context, ref uuid.UUID, reason string) (SOPView, error) {
-	p, err := authz.Require(ctx, sopAuthorRoles...)
+	a, err := sopAuthorAccess(ctx, htxroles.Delete)
 	if err != nil {
 		return SOPView{}, err
 	}
+	p := a.p
 	if !domain.ValidReason(reason) {
 		return SOPView{}, problem.Validation.WithField("reason", "bắt buộc, ít nhất 10 ký tự")
 	}
@@ -626,6 +704,9 @@ func (s *Service) RetireSOP(ctx context.Context, ref uuid.UUID, reason string) (
 		}
 		if t == nil {
 			return ErrSOPNotFound
+		}
+		if err := a.owns(*t); err != nil {
+			return err
 		}
 		if t.Status == domain.TemplateRetired {
 			return ErrSOPState.WithDetail("mẫu đã ngừng dùng")
@@ -643,10 +724,11 @@ func (s *Service) RetireSOP(ctx context.Context, ref uuid.UUID, reason string) (
 // tham chiếu; không xóa dòng (RB-1). SOP đã phát hành (đang áp dụng hay đã ngừng) bị từ chối — chỉ ngừng áp dụng được.
 // Ràng buộc CHECK của cơ sở dữ liệu kiểm lại điều kiện. SOP nháp đã được nhân bản vẫn xóa được vì dòng nguồn còn nguyên.
 func (s *Service) DeleteSOP(ctx context.Context, ref uuid.UUID) error {
-	p, err := authz.Require(ctx, sopAuthorRoles...)
+	a, err := sopAuthorAccess(ctx, htxroles.Delete)
 	if err != nil {
 		return err
 	}
+	p := a.p
 	return s.inTx(ctx, p.TenantID, func(tx pgx.Tx) error {
 		// Khóa phiên bản trước, mẫu sau — cùng thứ tự với PublishSOP.
 		if _, err := store.LockVersionsOf(ctx, tx, ref); err != nil {
@@ -658,6 +740,9 @@ func (s *Service) DeleteSOP(ctx context.Context, ref uuid.UUID) error {
 		}
 		if t == nil {
 			return ErrSOPNotFound
+		}
+		if err := a.owns(*t); err != nil {
+			return err
 		}
 		switch {
 		case t.PublishedVersion != nil || t.Status == domain.TemplatePublished:
@@ -736,26 +821,50 @@ func (s *Service) Bindings(ctx context.Context) ([]store.Binding, error) {
 	return out, err
 }
 
+// SOPRead là cách đọc SOP.
+type SOPRead int
+
+// Cách đọc SOP.
+const (
+	// SOPReadApp (Application API, mặc định): mẫu đã phát hành nhìn thấy được, chỉ phiên bản đã phát hành.
+	SOPReadApp SOPRead = iota
+	// SOPReadAdmin (Admin API): mọi mẫu, mọi phiên bản — vai soạn và vai chỉ xem của Admin API.
+	SOPReadAdmin
+	// SOPReadAuthor (Application API, view=authoring — AH-308): màn soạn SOP của người có quyền tạo SOP. Đại diện HTX
+	// thấy SOP đang áp dụng của mọi người và mọi SOP do mình tạo (kể cả nháp, đã ngừng); Admin thấy mọi mẫu.
+	SOPReadAuthor
+)
+
 // SOPListInput lọc danh sách mẫu.
 type SOPListInput struct {
 	Status string
-	Admin  bool // Admin API: mọi mẫu, kể cả nháp
+	Mode   SOPRead
 	After  uuid.UUID
 	Limit  int
 }
 
 // ListSOPs liệt kê mẫu. Application API: chỉ mẫu đã ban hành, mẫu hệ thống +
-// mẫu riêng của HTX người gọi; Admin API: mọi mẫu.
+// mẫu riêng của HTX người gọi; Admin API: mọi mẫu; chế độ soạn: xem SOPReadAuthor.
 func (s *Service) ListSOPs(ctx context.Context, in SOPListInput) (Page[store.Template], error) {
 	f := store.TemplateFilter{Status: in.Status, After: in.After, Limit: clampLimit(in.Limit) + 1}
 	var tid uuid.UUID
-	if in.Admin {
+	switch in.Mode {
+	case SOPReadAdmin:
 		p, err := authz.Require(ctx, sopAdminRead...)
 		if err != nil {
 			return Page[store.Template]{}, err
 		}
 		tid = p.TenantID
-	} else {
+	case SOPReadAuthor:
+		a, err := sopAuthorAccess(ctx, htxroles.Create)
+		if err != nil {
+			return Page[store.Template]{}, err
+		}
+		tid = a.p.TenantID
+		if a.own {
+			f.Owner, f.OnlyVisibleTo, f.CooperativeRef = a.p.ActorRef, true, a.p.OrgRef
+		}
+	default:
 		a, err := s.matrixAccess(ctx, fnSOP, htxroles.Read, legacyReadRoles...)
 		if err != nil {
 			return Page[store.Template]{}, err
@@ -791,17 +900,28 @@ func pageOf[T any](items []T, limit int, key func(T) uuid.UUID) Page[T] {
 }
 
 // GetSOP đọc mẫu kèm phiên bản. Application API chỉ thấy phiên bản đã phát hành
-// của mẫu nhìn thấy được.
-func (s *Service) GetSOP(ctx context.Context, ref uuid.UUID, admin bool) (SOPView, error) {
+// của mẫu nhìn thấy được. Chế độ soạn (AH-308): Đại diện HTX thấy mọi phiên bản của SOP mình tạo, SOP người khác
+// như Application API.
+func (s *Service) GetSOP(ctx context.Context, ref uuid.UUID, mode SOPRead) (SOPView, error) {
 	var tid uuid.UUID
 	visible := func(store.Template) bool { return true }
-	if admin {
+	allVersions := func(store.Template) bool { return true }
+	switch mode {
+	case SOPReadAdmin:
 		p, err := authz.Require(ctx, sopAdminRead...)
 		if err != nil {
 			return SOPView{}, err
 		}
 		tid = p.TenantID
-	} else {
+	case SOPReadAuthor:
+		a, err := sopAuthorAccess(ctx, htxroles.Create)
+		if err != nil {
+			return SOPView{}, err
+		}
+		tid = a.p.TenantID
+		visible = a.sees
+		allVersions = func(t store.Template) bool { return a.owns(t) == nil }
+	default:
 		a, err := s.matrixAccess(ctx, fnSOP, htxroles.Read, legacyReadRoles...)
 		if err != nil {
 			return SOPView{}, err
@@ -811,6 +931,7 @@ func (s *Service) GetSOP(ctx context.Context, ref uuid.UUID, admin bool) (SOPVie
 		visible = func(t store.Template) bool {
 			return t.PublishedVersion != nil && (all || t.Scope == domain.ScopeSystem || t.CooperativeRef == coop)
 		}
+		allVersions = func(store.Template) bool { return false }
 	}
 	var view SOPView
 	err := s.inTx(ctx, tid, func(tx pgx.Tx) error { return s.loadView(ctx, tx, ref, &view) })
@@ -820,7 +941,7 @@ func (s *Service) GetSOP(ctx context.Context, ref uuid.UUID, admin bool) (SOPVie
 	if !visible(view.Template) {
 		return SOPView{}, ErrSOPNotFound
 	}
-	if !admin {
+	if !allVersions(view.Template) {
 		pub := view.Versions[:0:0]
 		for _, v := range view.Versions {
 			if v.Status == domain.VersionPublished {
@@ -829,7 +950,7 @@ func (s *Service) GetSOP(ctx context.Context, ref uuid.UUID, admin bool) (SOPVie
 		}
 		view.Versions = pub
 	}
-	if admin {
+	if mode != SOPReadApp {
 		view.Names = s.publisherNames(ctx, view.Versions)
 	}
 	return view, nil
@@ -856,23 +977,39 @@ func (s *Service) publisherNames(ctx context.Context, vs []store.Version) map[uu
 	return m
 }
 
-// GetSOPVersion đọc một phiên bản (Application API: chỉ bản đã phát hành).
-func (s *Service) GetSOPVersion(ctx context.Context, id uuid.UUID, admin bool) (store.Version, store.Template, error) {
+// GetSOPVersion đọc một phiên bản (Application API: chỉ bản đã phát hành; chế độ soạn: mọi phiên bản của SOP mình
+// tạo, bản đã phát hành của SOP người khác nhìn thấy được).
+func (s *Service) GetSOPVersion(ctx context.Context, id uuid.UUID, mode SOPRead) (store.Version, store.Template, error) {
 	var tid uuid.UUID
-	all, coop := true, uuid.Nil
-	if admin {
+	// ok: người gọi đọc được phiên bản v của mẫu t.
+	var ok func(v store.Version, t store.Template) bool
+	switch mode {
+	case SOPReadAdmin:
 		p, err := authz.Require(ctx, sopAdminRead...)
 		if err != nil {
 			return store.Version{}, store.Template{}, err
 		}
 		tid = p.TenantID
-	} else {
+		ok = func(store.Version, store.Template) bool { return true }
+	case SOPReadAuthor:
+		a, err := sopAuthorAccess(ctx, htxroles.Create)
+		if err != nil {
+			return store.Version{}, store.Template{}, err
+		}
+		tid = a.p.TenantID
+		ok = func(v store.Version, t store.Template) bool {
+			return a.owns(t) == nil || (v.Status == domain.VersionPublished && a.sees(t))
+		}
+	default:
 		a, err := s.matrixAccess(ctx, fnSOP, htxroles.Read, legacyReadRoles...)
 		if err != nil {
 			return store.Version{}, store.Template{}, err
 		}
 		tid = a.p.TenantID
-		all, coop = a.sopVisibility()
+		all, coop := a.sopVisibility()
+		ok = func(v store.Version, t store.Template) bool {
+			return v.Status == domain.VersionPublished && (all || t.Scope == domain.ScopeSystem || t.CooperativeRef == coop)
+		}
 	}
 	var v *store.Version
 	var t *store.Template
@@ -887,7 +1024,7 @@ func (s *Service) GetSOPVersion(ctx context.Context, id uuid.UUID, admin bool) (
 	if err != nil {
 		return store.Version{}, store.Template{}, err
 	}
-	if v == nil || t == nil || (!admin && (v.Status != domain.VersionPublished || (!all && t.Scope != domain.ScopeSystem && t.CooperativeRef != coop))) {
+	if v == nil || t == nil || !ok(*v, *t) {
 		return store.Version{}, store.Template{}, ErrSOPNotFound
 	}
 	return *v, *t, nil

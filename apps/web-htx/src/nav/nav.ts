@@ -231,8 +231,13 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/quan-tri/ket-noi-thoi-tiet", module: "pf/weather", label: "Kết nối thời tiết", icon: "param", fn: "TTPP-FN-TT-03", roles: [ROLES.platformAdmin] },
       { href: "/du-lieu-nen/danh-muc-giong", module: "pf/masterdata", label: "Danh mục giống", icon: "sprout", roles: [ROLES.platformAdmin, ROLES.masterdataAdmin] },
       { href: "/du-lieu-nen/danh-muc-mua-vu", module: "pf/masterdata", label: "Danh mục mùa vụ", icon: "season", roles: [ROLES.platformAdmin, ROLES.masterdataAdmin] },
-      // AH-8: soạn và phát hành SOP dạng checklist (Admin); vai param_approver chỉ xem.
-      { href: "/du-lieu-nen/quy-trinh-sop", module: "pf/cropcycle", label: "Quy trình SOP", icon: "sop", roles: [ROLES.platformAdmin, ROLES.sopAdmin, ROLES.paramApprover] },
+      // AH-8: soạn và phát hành SOP dạng checklist (Admin); vai param_approver chỉ xem. AH-308 (KH-04): vai được tạo SOP
+      // theo dòng KHMV-FN-01-SOP (Đại diện HTX) soạn SOP dùng chung qua Application API; Thành viên HTX chỉ xem SOP ở nơi
+      // chọn khi mở vụ nên không có mục này.
+      {
+        href: "/du-lieu-nen/quy-trinh-sop", module: "pf/cropcycle", label: "Quy trình SOP", icon: "sop",
+        roles: [ROLES.platformAdmin, ROLES.sopAdmin, ROLES.paramApprover, ...rolesWith("KHMV-FN-01-SOP", "C")],
+      },
     ],
   },
 ];

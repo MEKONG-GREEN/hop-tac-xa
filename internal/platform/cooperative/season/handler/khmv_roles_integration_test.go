@@ -206,16 +206,20 @@ func khmvCalls() []khmvCall {
 
 // Ô ma trận không có API vụ mùa trong ticket này — kiểm ở nơi khác.
 var khmvNoAPI = map[string]string{
-	"KHMV-FN-01/C": "Admin API soạn SOP (sopAuthorRoles có platform_admin) — sop_integration_test; ticket này không đổi",
-	"KHMV-FN-01/U": "Admin API soạn SOP — sop_integration_test",
-	"KHMV-FN-01/D": "Admin API soạn SOP — sop_integration_test",
-	"KHMV-FN-02/R": "thửa: plot/handler TestKHMV_FN02_MemberReadsOwnCoopPlots; nông hộ: AH-273",
-	"KHMV-FN-04/C": "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
-	"KHMV-FN-04/U": "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
-	"KHMV-FN-04/D": "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
-	"KHMV-NTF/R":   "thông báo AH-22: TestAH22_AC4_NotifyMembers, notify/handler",
-	"KHMV-FN-05/D": "chưa có API xóa nhật ký (sổ chỉ ghi thêm; sửa là bản ghi bù) — ngoài phạm vi AH-39",
-	"KHMV-FN-06/D": "chưa có API hủy khai báo sản lượng — ngoài phạm vi AH-39",
+	"KHMV-FN-01/C":     "Admin API soạn SOP (sopAuthorRoles có platform_admin) — sop_integration_test; ticket này không đổi",
+	"KHMV-FN-01/U":     "Admin API soạn SOP — sop_integration_test",
+	"KHMV-FN-01/D":     "Admin API soạn SOP — sop_integration_test",
+	"KHMV-FN-01-SOP/C": "AH-308: TestAH308_AC1_ManagerPublishesSharedSOP",
+	"KHMV-FN-01-SOP/R": "AH-308: GET ?view=authoring — TestAH308_AuthoringList; đọc SOP đã phát hành theo KHMV-FN-01",
+	"KHMV-FN-01-SOP/U": "AH-308: TestAH308_AC2_OnlyCreatorOrAdminEdits",
+	"KHMV-FN-01-SOP/D": "AH-308: TestAH308_AC2_OnlyCreatorOrAdminEdits",
+	"KHMV-FN-02/R":     "thửa: plot/handler TestKHMV_FN02_MemberReadsOwnCoopPlots; nông hộ: AH-273",
+	"KHMV-FN-04/C":     "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
+	"KHMV-FN-04/U":     "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
+	"KHMV-FN-04/D":     "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
+	"KHMV-NTF/R":       "thông báo AH-22: TestAH22_AC4_NotifyMembers, notify/handler",
+	"KHMV-FN-05/D":     "chưa có API xóa nhật ký (sổ chỉ ghi thêm; sửa là bản ghi bù) — ngoài phạm vi AH-39",
+	"KHMV-FN-06/D":     "chưa có API hủy khai báo sản lượng — ngoài phạm vi AH-39",
 	// Lịch thời vụ chưa có màn và API (AH-51): chỉ ghi dòng quyền vào ma trận.
 	"KHMV-FN-03-LICH/C": "AH-51", "KHMV-FN-03-LICH/R": "AH-51", "KHMV-FN-03-LICH/U": "AH-51", "KHMV-FN-03-LICH/D": "AH-51",
 }

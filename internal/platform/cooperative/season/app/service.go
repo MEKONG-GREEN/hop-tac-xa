@@ -45,6 +45,7 @@ import (
 var (
 	ErrSOPNotFound        = problem.New(http.StatusNotFound, "cropcycle.sop_not_found", "Không tìm thấy quy trình SOP")
 	ErrSOPNameTaken       = problem.New(http.StatusConflict, "cropcycle.sop_name_taken", "Tên SOP này đã tồn tại, vui lòng chọn tên khác.")
+	ErrSOPNotOwner        = problem.New(http.StatusForbidden, "cropcycle.sop_not_owner", "Chỉ người tạo SOP hoặc Admin được sửa, tạo phiên bản, ngừng áp dụng hay xóa SOP này.")
 	ErrSOPCodeTaken       = problem.New(http.StatusConflict, "cropcycle.sop_code_taken", "Mã SOP đã tồn tại")
 	ErrSOPStepOrder       = problem.New(http.StatusUnprocessableEntity, "cropcycle.sop_step_order", domain.MsgStepOrder)
 	ErrSOPNoHarvestStep   = problem.New(http.StatusUnprocessableEntity, "cropcycle.sop_harvest_step_missing", "Quy trình phải có bước thu hoạch để kế hoạch sản xuất có điểm kết thúc.")

@@ -134,7 +134,8 @@ describe("menu App HTX theo vai", () => {
 
   it("Quản lý HTX chỉ thấy màn hình HTX của mình, vào thẳng bảng điều hành sản xuất", () => {
     const p = persona("htx");
-    expect(hrefs(p)).toEqual(HTX_PAGES);
+    // AH-308: thêm Quy trình SOP (nhóm Dữ liệu nền) — Đại diện HTX soạn SOP dùng chung.
+    expect(hrefs(p)).toEqual([...HTX_PAGES, "/du-lieu-nen/quy-trinh-sop"]);
     expect(homeFor(p)).toBe("/htx/dashboard");
   });
 
@@ -163,7 +164,11 @@ describe("menu App HTX theo vai", () => {
   it("AH-8: Quy trình SOP nằm ở nhóm Dữ liệu nền, đường dẫn cũ ở Quản trị không còn", () => {
     expect(hrefs(persona("setter"))).toContain("/du-lieu-nen/quy-trinh-sop");
     expect(hrefs(persona("approver"))).toContain("/du-lieu-nen/quy-trinh-sop");
-    expect(hrefs(persona("htx"))).not.toContain("/du-lieu-nen/quy-trinh-sop");
+    // AH-308: Đại diện HTX soạn SOP dùng chung (KHMV-FN-01-SOP C); Thành viên HTX không có mục này.
+    expect(hrefs(persona("htx"))).toContain("/du-lieu-nen/quy-trinh-sop");
+    expect(hrefs(persona("htx-member"))).not.toContain("/du-lieu-nen/quy-trinh-sop");
+    expect(hrefs(persona("htx"))).not.toContain("/du-lieu-nen/danh-muc-giong");
+    expect(hrefs(persona("htx"))).not.toContain("/du-lieu-nen/danh-muc-mua-vu");
     for (const id of ["setter", "approver", "htx"]) expect(hrefs(persona(id))).not.toContain("/quan-tri/quy-trinh");
     const group = visibleNav(persona("setter")).find((g) => g.items.some((i) => i.href === "/du-lieu-nen/quy-trinh-sop"));
     expect(group?.label).toBe("7. Dữ liệu nền");
@@ -204,10 +209,11 @@ describe("FN-05: menu theo ma trận ba vai App HTX", () => {
   it("[FN-05/AC-02] Đại diện HTX không thấy Danh mục dùng chung (Đơn vị hành chính) và vẫn giữ đủ menu HTX", () => {
     const rep = persona("htx");
     expect(hrefs(rep)).not.toContain("/quan-tri/danh-muc");
-    expect(hrefs(rep)).toEqual(HTX_PAGES);
+    // AH-308: Quy trình SOP (KHMV-FN-01-SOP C) nhưng không có Danh mục giống, mùa vụ (KHMV-FN-01 chỉ R).
+    expect(hrefs(rep)).toEqual([...HTX_PAGES, "/du-lieu-nen/quy-trinh-sop"]);
     // Kiêm Đại diện HTX và Thành viên HTX (BR-02) → menu như Đại diện HTX.
     const both = { ...rep, roles: [...rep.roles, "htx_member"] };
-    expect(hrefs(both)).toEqual(HTX_PAGES);
+    expect(hrefs(both)).toEqual([...HTX_PAGES, "/du-lieu-nen/quy-trinh-sop"]);
     // Admin giữ cả hai mục.
     expect(hrefs(persona("setter"))).toEqual(expect.arrayContaining(["/htx/nong-ho", "/quan-tri/tai-khoan", "/quan-tri/danh-muc"]));
     // FN-09/AC-07: Admin không có chức năng Liên kết & chia sẻ.

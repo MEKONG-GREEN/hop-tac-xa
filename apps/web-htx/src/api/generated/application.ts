@@ -4274,10 +4274,21 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Mẫu SOP đã ban hành nhìn thấy được (hệ thống + riêng của HTX người gọi) */
+        /**
+         * Mẫu SOP đã ban hành nhìn thấy được (hệ thống + riêng của HTX người gọi); view=authoring — màn soạn SOP (AH-308)
+         * @description Không có `view`: mẫu đã ban hành nhìn thấy được (`KHMV-FN-01` R), như trước.
+         *     `view=authoring` (AH-308, `KHMV-FN-01-SOP` C): Đại diện HTX thấy SOP đang áp dụng của mọi người (hệ thống + riêng của HTX mình)
+         *     và mọi SOP do mình tạo (kể cả Nháp, Ngừng áp dụng); Admin thấy mọi mẫu. Vai khác → 403 forbidden. `view` khác → 422.
+         */
         get: operations["listCropSOPs"];
         put?: never;
-        post?: never;
+        /**
+         * Đại diện HTX soạn SOP vào danh mục dùng chung (AH-308, KH-04) — lưu nháp mẫu mới với bản nháp phiên bản 1
+         * @description `KHMV-FN-01-SOP` C: Đại diện HTX, Admin (và vai soạn SOP). SOP của Đại diện HTX luôn là SOP hệ thống, không gắn HTX
+         *     (`scope`, `cooperative_ref` gửi lên bị bỏ qua); phát hành xong mọi HTX chọn được khi mở vụ, không cần Admin duyệt.
+         *     Kiểm như Admin API `createCropSOP`. Tên trùng (chuẩn hóa) → 409 cropcycle.sop_name_taken, `errors[].field` = `name`.
+         */
+        post: operations["appCreateCropSOP"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4291,10 +4302,95 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Mẫu SOP kèm các phiên bản ĐÃ PHÁT HÀNH */
+        /** Mẫu SOP kèm các phiên bản ĐÃ PHÁT HÀNH; view=authoring — SOP của mình kèm mọi phiên bản (AH-308) */
         get: operations["getCropSOP"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cropcycle/sops/{ref}/clone": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Nhân bản SOP (AH-308) — Đại diện HTX nhân bản SOP của mình hoặc SOP đang áp dụng nhìn thấy được; bản sao luôn là SOP hệ thống của người nhân bản */
+        post: operations["appCloneCropSOP"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cropcycle/sops/{ref}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Xóa SOP chưa phát hành lần nào (AH-308) — Đại diện HTX chỉ SOP của mình; SOP đã phát hành chỉ ngừng áp dụng được */
+        post: operations["appDeleteCropSOP"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cropcycle/sops/{ref}/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sửa thông tin chung của SOP còn nháp (AH-308) — Đại diện HTX chỉ SOP của mình (khác → 403 cropcycle.sop_not_owner); Admin mọi SOP */
+        post: operations["appUpdateCropSOPInfo"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cropcycle/sops/{ref}/retire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ngừng áp dụng SOP (AH-308) — Đại diện HTX chỉ SOP của mình; vụ đã ghim phiên bản giữ nguyên */
+        post: operations["appRetireCropSOP"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cropcycle/sops/{ref}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tạo bản nháp phiên bản mới (AH-308) — bỏ trống stages và steps = chép phiên bản mới nhất; Đại diện HTX chỉ SOP của mình */
+        post: operations["appNewCropSOPVersion"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4308,10 +4404,44 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Một phiên bản SOP đã phát hành (bước, mốc thu hoạch) */
+        /** Một phiên bản SOP đã phát hành (bước, mốc thu hoạch); view=authoring — cả bản nháp của SOP mình tạo (AH-308) */
         get: operations["getCropSOPVersion"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cropcycle/sop-versions/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Phát hành bản nháp một bước (AH-308) — Đại diện HTX chỉ SOP của mình, không cần Admin duyệt; chặn như Admin API publishCropSOP */
+        post: operations["appPublishCropSOP"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/cropcycle/sop-versions/{id}/steps": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Thay giai đoạn và việc của bản nháp (AH-308) — Đại diện HTX chỉ SOP của mình; bản đã phát hành bất biến → 409 cropcycle.sop_state */
+        post: operations["appUpdateCropSOPDraft"];
         delete?: never;
         options?: never;
         head?: never;
@@ -18780,10 +18910,38 @@ export interface components {
             source_template_ref?: string | null;
             latest_version: number;
             published_version?: number | null;
+            /**
+             * Format: uuid
+             * @description Tài khoản tạo SOP — Đại diện HTX chỉ sửa SOP của mình (AH-308)
+             */
+            created_by: string;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */
             updated_at?: string;
+        };
+        /** @description Việc khi soạn. day_offset, window_days, undated do máy chủ tính; giá trị gửi lên bị bỏ qua. */
+        CropSOPStepInput: {
+            /** @description Số thứ tự toàn cục 1..n, các việc xếp theo giai đoạn */
+            seq: number;
+            /** @description Giai đoạn chứa việc */
+            stage_seq: number;
+            /** @description Thứ tự trong giai đoạn, liên tục 1..k */
+            task_seq: number;
+            /** @description Không trùng trong cùng giai đoạn */
+            name: string;
+            stage_code?: string;
+            /** @enum {string} */
+            activity_code: "lam_dat" | "gieo_sa" | "tuoi_nuoc" | "bon_phan" | "phun_thuoc" | "kiem_tra" | "thu_hoach" | "cat_tia" | "khac";
+            window: components["schemas"]["CropSOPWindow"];
+            materials?: components["schemas"]["CropSOPMaterial"][];
+            /** @description Việc tổng kết vụ; tối đa một việc trong một SOP */
+            season_summary?: boolean;
+            mandatory?: boolean;
+            evidence_kinds?: ("anh_hien_truong" | "hoa_don_vat_tu" | "phieu_kiem_nghiem" | "ghi_chu" | "khac")[];
+            /** @description Thời gian cách ly sau phun thuốc */
+            phi_days?: number;
+            instruction?: string;
         };
         CropSOPVersion: {
             /** Format: uuid */
@@ -18811,6 +18969,8 @@ export interface components {
             authored_at?: string;
             /** Format: uuid */
             published_by?: string | null;
+            /** @description Tên người phát hành tra từ danh bạ — chỉ khi view=authoring; không tra được thì không có */
+            published_by_display?: string | null;
             /** Format: date-time */
             published_at?: string | null;
         };
@@ -38545,6 +38705,9 @@ export interface operations {
     listCropSOPs: {
         parameters: {
             query?: {
+                view?: "authoring";
+                /** @description Chỉ dùng với view=authoring */
+                status?: "draft" | "published" | "retired";
                 cursor?: string;
                 limit?: number;
             };
@@ -38568,11 +38731,65 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    appCreateCropSOP: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description Bỏ trống → hệ thống sinh mã */
+                    code?: string;
+                    /** @description Duy nhất (không phân biệt hoa thường, khoảng trắng) */
+                    name: string;
+                    crop: string;
+                    variety_code?: string | null;
+                    anchor_name: string;
+                    /**
+                     * @description Đại diện HTX: luôn system
+                     * @default system
+                     * @enum {string}
+                     */
+                    scope?: "system" | "htx";
+                    /** Format: uuid */
+                    cooperative_ref?: string | null;
+                    standard?: string;
+                    description?: string;
+                    stages: components["schemas"]["CropSOPStage"][];
+                    steps: components["schemas"]["CropSOPStepInput"][];
+                    change_note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Đã tạo */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CropSOP"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     getCropSOP: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description authoring: Đại diện HTX đọc SOP mình tạo kèm bản nháp; SOP người khác như mặc định; nháp người khác → 404 */
+                view?: "authoring";
+            };
             header?: never;
             path: {
                 ref: string;
@@ -38593,9 +38810,197 @@ export interface operations {
             404: components["responses"]["Problem"];
         };
     };
-    getCropSOPVersion: {
+    appCloneCropSOP: {
         parameters: {
             query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    /** @description Bỏ trống → tự sinh */
+                    code?: string;
+                    /** @description Mã loại cây; không gửi → lấy của SOP nguồn */
+                    crop?: string;
+                    /** @description Không gửi hoặc null → lấy của SOP nguồn; chuỗi rỗng → SOP chung của loại cây */
+                    variety_code?: string | null;
+                    /** @description Tên mốc gốc; không gửi → lấy của SOP nguồn */
+                    anchor_name?: string;
+                    /**
+                     * @description Đại diện HTX: luôn system
+                     * @enum {string}
+                     */
+                    scope?: "system" | "htx";
+                    /** Format: uuid */
+                    cooperative_ref?: string | null;
+                };
+            };
+        };
+        responses: {
+            /** @description Bản sao (nháp) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CropSOP"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    appDeleteCropSOP: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Đã xóa */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** Format: uuid */
+                        ref: string;
+                        deleted: boolean;
+                    };
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    appUpdateCropSOPInfo: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    crop: string;
+                    variety_code?: string | null;
+                    anchor_name: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Đã sửa */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CropSOP"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    appRetireCropSOP: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    reason: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Đã ngừng dùng */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CropSOP"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    appNewCropSOPVersion: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    stages?: components["schemas"]["CropSOPStage"][] | null;
+                    steps?: components["schemas"]["CropSOPStepInput"][] | null;
+                    change_note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Đã tạo */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CropSOP"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    getCropSOPVersion: {
+        parameters: {
+            query?: {
+                view?: "authoring";
+            };
             header?: never;
             path: {
                 id: string;
@@ -38617,6 +39022,70 @@ export interface operations {
                 };
             };
             404: components["responses"]["Problem"];
+        };
+    };
+    appPublishCropSOP: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Đã phát hành (phát pf.cropcycle.sop.published) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CropSOP"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
+        };
+    };
+    appUpdateCropSOPDraft: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": components["parameters"]["IdempotencyKey"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    stages: components["schemas"]["CropSOPStage"][];
+                    steps: components["schemas"]["CropSOPStepInput"][];
+                    change_note?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Đã sửa */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CropSOP"];
+                };
+            };
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     listCropVarietyBindings: {
