@@ -9,6 +9,8 @@
 # Mỗi phút: ghi chỉ số lưu trữ WAL (pg_stat_archiver) và nhịp sống của bộ lập lịch. Tới giờ (hoặc bù khi container
 # khởi động sau giờ mà hôm nay chưa có bản thành công): stanza-create (idempotent) → full backup → check. Kết quả ghi
 # vào backup.prom; mốc thành công cuối giữ qua khởi động lại. Không in bí mật (mật khẩu kho chỉ ở biến môi trường).
+# Sau mỗi lần sao lưu thành công (và khi khởi động): đọc `pgbackrest info` → retention.prom (số full, mốc full cũ
+# nhất, mốc kho bắt đầu) cho cảnh báo thời gian giữ 30 ngày, thay việc kiểm tay hằng tháng.
 set -u
 umask 022
 
@@ -40,11 +42,18 @@ esac
 mkdir -p "$dir" || { log "không tạo được $dir"; exit 73; }
 at_num=$(echo "$at" | tr -d :)
 
-# Trạng thái chỉ đọc như dữ liệu (không source): số giây và ngày YYYY-MM-DD.
+# Trạng thái chỉ đọc như dữ liệu (không source): số giây và ngày YYYY-MM-DD. repo_since = mốc full cũ nhất từng thấy
+# trong kho (chỉ giảm): kho đã vận hành bao lâu, để biết khi nào full cũ nhất phải cũ ít nhất 30 ngày.
 last_success=$(sed -n 's/^last_success=\([0-9][0-9]*\)$/\1/p' "$state" 2>/dev/null)
 last_day=$(sed -n 's/^last_day=\([0-9-]*\)$/\1/p' "$state" 2>/dev/null)
-: "${last_success:=0}"
+repo_since=$(sed -n 's/^repo_since=\([0-9][0-9]*\)$/\1/p' "$state" 2>/dev/null)
+: "${last_success:=0}" "${repo_since:=0}"
 next_try=0
+
+save_state() {
+    printf 'last_success=%s\nlast_day=%s\nrepo_since=%s\n' "$last_success" "$last_day" "$repo_since" >"$state.tmp" &&
+        mv -f "$state.tmp" "$state"
+}
 
 wal_metrics() {
     row=$(psql -XAtq -h /var/run/postgresql -U "${POSTGRES_USER:-postgres}" -d postgres -F ' ' -c \
@@ -71,6 +80,41 @@ $(gauge agrigreen_backup_last_success_timestamp_seconds 'Mốc sao lưu full th�
 "
 }
 
+# retention_metrics: số full và mốc full cũ nhất từ `pgbackrest info` (JSON tách bằng psql của chính máy chủ — image
+# không cần thêm jq). Lỗi đọc → agrigreen_backup_info_up 0 (cảnh báo KiemThoiGianGiuSaoLuuLoi), không bịa số.
+retention_metrics() {
+    row=""
+    if info=$(pgbackrest --stanza=$stanza --output=json info 2>/dev/null) && [ -n "$info" ]; then
+        row=$(printf '%s\n' "select count(*), coalesce(min((b->'timestamp'->>'stop')::bigint), 0)
+              from json_array_elements(:'info'::json) s cross join lateral json_array_elements(s->'backup') b
+             where s->>'name' = '$stanza' and b->>'type' = 'full';" |
+            psql -XAtq -h /var/run/postgresql -U "${POSTGRES_USER:-postgres}" -d postgres -F ' ' -v info="$info" 2>/dev/null)
+    fi
+    case "$row" in
+        [0-9]*" "[0-9]*) ;;
+        *)
+            write retention.prom "$(gauge agrigreen_backup_info_up 'Đọc được pgbackrest info.' 0)"
+            log "không đọc được pgbackrest info — không kiểm được thời gian giữ"
+            return
+            ;;
+    esac
+    set -- $row
+    if [ "$2" -gt 0 ] && { [ "$repo_since" -eq 0 ] || [ "$2" -lt "$repo_since" ]; }; then
+        repo_since=$2
+        save_state
+    fi
+    body="$(gauge agrigreen_backup_info_up 'Đọc được pgbackrest info.' 1)
+$(gauge agrigreen_backup_info_timestamp_seconds 'Mốc đọc pgbackrest info gần nhất.' "$(date +%s)")
+$(gauge agrigreen_backup_full_count 'Số bản full trong kho sao lưu.' "$1")
+"
+    if [ "$2" -gt 0 ]; then
+        body="$body$(gauge agrigreen_backup_oldest_full_timestamp_seconds 'Mốc kết thúc của bản full cũ nhất trong kho.' "$2")
+$(gauge agrigreen_backup_repo_since_timestamp_seconds 'Mốc full cũ nhất từng thấy (kho vận hành từ đây).' "$repo_since")
+"
+    fi
+    write retention.prom "$body"
+}
+
 run_backup() {
     start=$(date +%s)
     log "bắt đầu sao lưu full ($(TZ=$tz date '+%F %H:%M') giờ VN)"
@@ -78,9 +122,10 @@ run_backup() {
         end=$(date +%s)
         last_success=$end
         last_day=$(TZ=$tz date +%F)
-        printf 'last_success=%s\nlast_day=%s\n' "$last_success" "$last_day" >"$state.tmp" && mv -f "$state.tmp" "$state"
+        save_state
         backup_metrics 1 "$start" $((end - start))
         log "sao lưu full xong sau $((end - start)) giây"
+        retention_metrics
     else
         end=$(date +%s)
         next_try=$((end + retry))
@@ -94,6 +139,8 @@ until pg_isready -q -h 127.0.0.1 -U "${POSTGRES_USER:-postgres}"; do sleep 5; do
 log "lịch sao lưu full hằng ngày $at ($tz); chỉ số ở $dir"
 # Khởi động lại: dựng lại tệp chỉ số chỉ khi chưa có (giữ kết quả lỗi của lần chạy trước nếu có).
 [ "$last_success" -gt 0 ] && [ ! -e "$dir/backup.prom" ] && backup_metrics 1 "$last_success" 0
+# Kho đã có bản sao lưu: đọc thời gian giữ ngay (không chờ lần sao lưu tới).
+[ "$last_success" -gt 0 ] && retention_metrics
 
 while :; do
     now=$(date +%s)
