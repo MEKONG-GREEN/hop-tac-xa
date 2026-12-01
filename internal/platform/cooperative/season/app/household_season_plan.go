@@ -8,6 +8,8 @@ package app
 
 import (
 	"context"
+	"fmt"
+	"sync"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -19,6 +21,7 @@ import (
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/port"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/season/domain"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/season/store"
+	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/problem"
 )
 
 // HouseholdLabeler đọc nhãn đã che của nông hộ (kho định danh, mục đích field_support).
@@ -26,10 +29,12 @@ type HouseholdLabeler interface {
 	Label(ctx context.Context, purpose port.IdentityPurpose, ref uuid.UUID) (port.IdentityLabel, error)
 }
 
-// SeasonPlanDefaultLimit, SeasonPlanMaxLimit: số hộ mỗi trang (tải dần theo hộ, NFR-14).
+// SeasonPlanDefaultLimit, SeasonPlanMaxLimit: số hộ mỗi trang (tải dần theo hộ, NFR-14). seasonPlanLabelWorkers: số lời
+// gọi kho định danh chạy song song cho một trang.
 const (
 	SeasonPlanDefaultLimit = 20
 	SeasonPlanMaxLimit     = 50
+	seasonPlanLabelWorkers = 8
 )
 
 // SeasonPlanSeason là một vụ đang canh tác trong khối hộ.
@@ -53,7 +58,8 @@ type SeasonPlanPage struct {
 	Next  *uuid.UUID
 }
 
-// SeasonPlans đọc một trang Kế hoạch mùa vụ theo nông hộ của HTX.
+// SeasonPlans đọc một trang Kế hoạch mùa vụ theo nông hộ của HTX. limit ngoài 1..SeasonPlanMaxLimit là lỗi kiểm tra;
+// 0 dùng mặc định.
 func (s *Service) SeasonPlans(ctx context.Context, coop, after uuid.UUID, limit int, withSeasons bool) (SeasonPlanPage, error) {
 	if _, err := s.matrixAccess(ctx, fnPlan, htxroles.Read); err != nil {
 		return SeasonPlanPage{}, err
@@ -62,8 +68,11 @@ func (s *Service) SeasonPlans(ctx context.Context, coop, after uuid.UUID, limit 
 	if err != nil {
 		return SeasonPlanPage{}, err
 	}
-	if limit <= 0 || limit > SeasonPlanMaxLimit {
+	if limit == 0 {
 		limit = SeasonPlanDefaultLimit
+	}
+	if limit < 1 || limit > SeasonPlanMaxLimit {
+		return SeasonPlanPage{}, problem.Validation.WithField("limit", fmt.Sprintf("từ 1 đến %d", SeasonPlanMaxLimit))
 	}
 	page := SeasonPlanPage{Items: []SeasonPlanHousehold{}}
 	var flat []SeasonResult
@@ -82,17 +91,26 @@ func (s *Service) SeasonPlans(ctx context.Context, coop, after uuid.UUID, limit 
 		for i, h := range hhs {
 			refs[i] = h.Ref
 		}
-		areas, err := memberstore.ActiveAreas(ctx, tx, coop, refs)
+		seasons, err := store.OpenSeasonsOfHouseholds(ctx, tx, coop, refs)
 		if err != nil {
 			return err
 		}
-		seasons, err := store.OpenSeasonsOfHouseholds(ctx, tx, coop, refs)
+		seasonRefs := make([]uuid.UUID, len(seasons))
+		for i, cur := range seasons {
+			seasonRefs[i] = cur.SeasonRef
+		}
+		tasks, err := store.HouseholdTasksOfSeasons(ctx, tx, seasonRefs)
 		if err != nil {
 			return err
 		}
 		for _, cur := range seasons {
 			flat = append(flat, SeasonResult{Season: cur})
-			if list, err := s.householdChecklistTx(ctx, tx, cur, false); err == nil {
+			// Lỗi DB làm hỏng giao dịch nên trả về; chỉ lỗi tính lịch việc (bản chụp SOP) mới bỏ qua tiến độ của vụ đó.
+			actual, err := seasonHarvestDateTx(ctx, tx, cur)
+			if err != nil {
+				return err
+			}
+			if list, err := s.buildHouseholdChecklist(cur, actual, tasks[cur.SeasonRef], false); err == nil {
 				p := list.Progress
 				progress[cur.SeasonRef] = &p
 			} else {
@@ -100,7 +118,7 @@ func (s *Service) SeasonPlans(ctx context.Context, coop, after uuid.UUID, limit 
 			}
 		}
 		for _, h := range hhs {
-			page.Items = append(page.Items, SeasonPlanHousehold{Household: h, ActiveAreaHa: areas[h.Ref], Seasons: []SeasonPlanSeason{}})
+			page.Items = append(page.Items, SeasonPlanHousehold{Household: h, ActiveAreaHa: decimal.Zero, Seasons: []SeasonPlanSeason{}})
 		}
 		return nil
 	})
@@ -114,23 +132,42 @@ func (s *Service) SeasonPlans(ctx context.Context, coop, after uuid.UUID, limit 
 	for i, it := range page.Items {
 		at[it.Household.Ref] = i
 	}
+	// Diện tích đang canh tác cộng từ chính các vụ của HTX này trong khối hộ, để tiêu đề "x vụ · a / b ha" khớp với bảng
+	// vụ (sức chứa diện tích của hộ còn gồm vụ mở ở HTX cũ trước khi chuyển — AH-61).
 	for _, r := range flat {
 		if i, ok := at[r.Season.HouseholdRef]; ok {
-			page.Items[i].Seasons = append(page.Items[i].Seasons, SeasonPlanSeason{SeasonResult: r, Progress: progress[r.Season.SeasonRef]})
+			it := &page.Items[i]
+			it.Seasons = append(it.Seasons, SeasonPlanSeason{SeasonResult: r, Progress: progress[r.Season.SeasonRef]})
+			it.ActiveAreaHa = it.ActiveAreaHa.Add(r.Season.AreaHa)
 		}
 	}
-	for i := range page.Items {
-		it := &page.Items[i]
-		if s.Labels == nil {
-			it.LabelUnavailable = true
-			continue
-		}
-		l, err := s.Labels.Label(ctx, port.IdentityFieldSupport, it.Household.Ref)
-		if err != nil {
-			it.LabelUnavailable = true
-			continue
-		}
-		it.Label = l.Label
-	}
+	s.attachPlanLabels(ctx, page.Items)
 	return page, nil
+}
+
+// attachPlanLabels gắn nhãn đã che của từng hộ, ngoài giao dịch, tối đa seasonPlanLabelWorkers lời gọi song song. Kho
+// lỗi hoặc trả nhãn rỗng → LabelUnavailable.
+func (s *Service) attachPlanLabels(ctx context.Context, items []SeasonPlanHousehold) {
+	if s.Labels == nil {
+		for i := range items {
+			items[i].LabelUnavailable = true
+		}
+		return
+	}
+	sem := make(chan struct{}, seasonPlanLabelWorkers)
+	var wg sync.WaitGroup
+	for i := range items {
+		wg.Add(1)
+		sem <- struct{}{}
+		go func(it *SeasonPlanHousehold) {
+			defer func() { <-sem; wg.Done() }()
+			l, err := s.Labels.Label(ctx, port.IdentityFieldSupport, it.Household.Ref)
+			if err != nil || l.Label == "" {
+				it.LabelUnavailable = true
+				return
+			}
+			it.Label = l.Label
+		}(&items[i])
+	}
+	wg.Wait()
 }

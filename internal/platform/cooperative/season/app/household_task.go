@@ -61,28 +61,40 @@ func householdTaskSeason(ctx context.Context, tx pgx.Tx, tid, coop, hh, season u
 }
 
 func (s *Service) householdChecklistTx(ctx context.Context, tx pgx.Tx, cur store.Season, canWrite bool) (HouseholdChecklist, error) {
-	var snap domain.SeasonSnapshot
-	if err := json.Unmarshal(cur.SOPSnapshot, &snap); err != nil {
-		return HouseholdChecklist{}, err
-	}
-	var actual *time.Time
-	if cur.HarvestID != uuid.Nil {
-		h, err := store.HarvestByID(ctx, tx, cur.HarvestID)
-		if err != nil {
-			return HouseholdChecklist{}, err
-		}
-		if h != nil && h.SeasonRef == cur.SeasonRef {
-			d := h.HarvestDate
-			actual = &d
-		}
-	}
-	plan, err := snap.Schedule(cur.SowingDate, s.today(), actual)
+	actual, err := seasonHarvestDateTx(ctx, tx, cur)
 	if err != nil {
-		return HouseholdChecklist{}, fieldProblem(err)
+		return HouseholdChecklist{}, err
 	}
 	logs, err := store.HouseholdTasks(ctx, tx, cur.SeasonRef)
 	if err != nil {
 		return HouseholdChecklist{}, err
+	}
+	return s.buildHouseholdChecklist(cur, actual, logs, canWrite)
+}
+
+// seasonHarvestDateTx đọc ngày thu hoạch thực tế của vụ (khai báo sản lượng hiện hành), nil khi chưa khai báo.
+func seasonHarvestDateTx(ctx context.Context, tx pgx.Tx, cur store.Season) (*time.Time, error) {
+	if cur.HarvestID == uuid.Nil {
+		return nil, nil
+	}
+	h, err := store.HarvestByID(ctx, tx, cur.HarvestID)
+	if err != nil || h == nil || h.SeasonRef != cur.SeasonRef {
+		return nil, err
+	}
+	d := h.HarvestDate
+	return &d, nil
+}
+
+// buildHouseholdChecklist tính checklist từ dữ liệu đã đọc, không I/O: lỗi trả về chỉ là lỗi của bản chụp SOP hoặc lịch
+// việc, không phải lỗi DB (người gọi có thể bỏ qua mà giao dịch vẫn dùng được).
+func (s *Service) buildHouseholdChecklist(cur store.Season, actual *time.Time, logs []store.FarmLog, canWrite bool) (HouseholdChecklist, error) {
+	var snap domain.SeasonSnapshot
+	if err := json.Unmarshal(cur.SOPSnapshot, &snap); err != nil {
+		return HouseholdChecklist{}, err
+	}
+	plan, err := snap.Schedule(cur.SowingDate, s.today(), actual)
+	if err != nil {
+		return HouseholdChecklist{}, fieldProblem(err)
 	}
 	records := []domain.TaskRecord{}
 	for _, l := range logs {

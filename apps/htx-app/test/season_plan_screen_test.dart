@@ -36,6 +36,15 @@ void main() {
     expect(planNumber('7.50', unit: ' tấn'), '7,50 tấn');
     expect(planNumber(null), '—');
     expect(
+      planProgress({'percent': '40.00', 'done': 2, 'total': 5, 'skipped': 1}),
+      '40,00% · 2/4 việc',
+    );
+    // Phần trăm null: không ghép "%" sau "—".
+    expect(
+      planProgress({'percent': null, 'done': 0, 'total': 0, 'skipped': 0}),
+      '— · 0/0 việc',
+    );
+    expect(
       planHouseholdSummary({
         'season_count': 1,
         'active_area_ha': '1.25',
@@ -128,7 +137,8 @@ void main() {
                       'name': 'Cày ải',
                       'completion_status': 'done_late',
                       'done_on': '2026-06-02',
-                      'can_complete': false,
+                      // Máy chủ cho tích, nhưng màn kế hoạch chỉ xem (AC4).
+                      'can_complete': true,
                       'undated': false,
                       'from_date': '2026-05-25',
                       'to_date': '2026-05-30',
@@ -172,6 +182,12 @@ void main() {
         findsOneWidget,
       );
       expect(find.textContaining('Làm đất'), findsWidgets);
+      // AC4: lịch việc mở từ Kế hoạch mùa vụ không có thao tác ghi (mở giai
+      // đoạn để thấy việc).
+      await tapOn(tester, find.textContaining('Làm đất · ').last);
+      expect(find.textContaining('Cày ải'), findsWidgets);
+      expect(find.byType(CheckboxListTile), findsNothing);
+      expect(find.textContaining('Ghi chi tiết'), findsNothing);
     },
   );
 }

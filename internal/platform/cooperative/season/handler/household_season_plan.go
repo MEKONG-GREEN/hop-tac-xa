@@ -6,6 +6,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/season/app"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/season/domain"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/httpx"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/problem"
@@ -17,9 +18,19 @@ func (h Handler) seasonPlans(c *gin.Context) {
 	if !ok {
 		return
 	}
-	after, limit, ok := cursor(c)
+	after, _, ok := cursor(c)
 	if !ok {
 		return
+	}
+	// limit kiểm chặt theo hợp đồng (1..50): sai dạng hoặc ngoài khoảng → 422, không âm thầm đổi về mặc định.
+	limit := 0
+	if v := c.Query("limit"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > app.SeasonPlanMaxLimit {
+			httpx.Fail(c, problem.Validation.WithField("limit", "số nguyên từ 1 đến "+strconv.Itoa(app.SeasonPlanMaxLimit)))
+			return
+		}
+		limit = n
 	}
 	withSeasons := false
 	if v := c.Query("with_seasons"); v != "" {

@@ -31,6 +31,28 @@ func HouseholdTasks(ctx context.Context, tx pgx.Tx, season uuid.UUID) ([]FarmLog
 	return collectFarmLogs(rows)
 }
 
+// HouseholdTasksOfSeasons đọc bản ghi việc hiện hành của nhiều vụ nông hộ trong một truy vấn (AH-125), nhóm theo vụ;
+// thứ tự trong mỗi vụ như HouseholdTasks.
+func HouseholdTasksOfSeasons(ctx context.Context, tx pgx.Tx, seasons []uuid.UUID) (map[uuid.UUID][]FarmLog, error) {
+	out := make(map[uuid.UUID][]FarmLog, len(seasons))
+	if len(seasons) == 0 {
+		return out, nil
+	}
+	rows, err := tx.Query(ctx, "SELECT "+farmLogCols+` FROM pf_coop.farm_log WHERE entry_kind='household' AND season_ref=ANY($1::uuid[]) AND id IN
+ (SELECT id FROM pf_coop.household_task_current WHERE season_ref=ANY($1::uuid[]) AND state<>'voided') ORDER BY season_ref,recorded_at,id`, uuidStrings(seasons))
+	if err != nil {
+		return nil, err
+	}
+	logs, err := collectFarmLogs(rows)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range logs {
+		out[l.SeasonRef] = append(out[l.SeasonRef], l)
+	}
+	return out, nil
+}
+
 // NextAdhocStepSeq cấp số việc tiếp theo cho việc phát sinh của vụ (AH-163): lớn hơn base và mọi số đã cấp (kể cả bản
 // ghi đã xóa). Gọi dưới khóa của vụ.
 func NextAdhocStepSeq(ctx context.Context, tx pgx.Tx, season uuid.UUID, base int) (int, error) {

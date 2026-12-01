@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../application/household_season_service.dart';
-import '../../domain/roles.dart';
 import '../providers.dart';
 import 'household_checklist_screen.dart';
 
@@ -16,6 +15,14 @@ String planDay(Object? iso) {
 /// Số thập phân dạng chuỗi của máy chủ hiển thị kiểu Việt Nam (dấu phẩy).
 String planNumber(Object? v, {String unit = ''}) =>
     v == null ? '—' : '${'$v'.replaceAll('.', ',')}$unit';
+
+/// Tiến độ vụ: "40% · 2/5 việc"; phần trăm null (chưa có việc tính được) thì
+/// chỉ "—" trước số việc, không ghép "%".
+String planProgress(Map<dynamic, dynamic> p) {
+  final percent = p['percent'] == null ? '—' : '${planNumber(p['percent'])}%';
+  final counted = (p['total'] as num? ?? 0) - (p['skipped'] as num? ?? 0);
+  return '$percent · ${p['done'] ?? 0}/$counted việc';
+}
 
 /// AC1: tiêu đề khối hộ — số vụ và diện tích đang canh tác trên diện tích đất.
 String planHouseholdSummary(HouseholdJson h) =>
@@ -108,7 +115,9 @@ class _SeasonPlanScreenState extends ConsumerState<SeasonPlanScreen> {
             coop: coop,
             household: household,
             season: season,
-            canWrite: ref.read(appControllerProvider).mode == HtxMode.member,
+            // AC4: màn Kế hoạch mùa vụ chỉ xem; ghi việc làm ở màn Quản
+            // lý nông hộ.
+            canWrite: false,
           ),
         ),
       );
@@ -121,10 +130,7 @@ class _SeasonPlanScreenState extends ConsumerState<SeasonPlanScreen> {
 
   Widget _season(String household, HouseholdJson s) {
     final p = s['progress'] as Map?;
-    final progress = p == null
-        ? '—'
-        : '${planNumber(p['percent'])}% · ${p['done']}/'
-              '${(p['total'] as num? ?? 0) - (p['skipped'] as num? ?? 0)} việc';
+    final progress = p == null ? '—' : planProgress(p);
     final entered = s['expected_source'] == 'entered' ? ' (TV nhập)' : '';
     return ListTile(
       key: ValueKey('plan-season-${s['season_ref']}'),
