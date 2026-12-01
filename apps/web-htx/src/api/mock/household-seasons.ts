@@ -290,6 +290,32 @@ export const householdSeasonRoutes: Route[] = [{
     return json(paginate(rows, url));
   },
 }, {
+  // AH-125: Kế hoạch mùa vụ nhóm theo nông hộ (chỉ đọc) — hộ đang tham gia HTX, vụ đang canh tác, tải dần theo hộ.
+  method: "GET", pattern: /^\/v1\/cooperatives\/([\w-]+)\/season-plans$/,
+  handler: ({ params, persona, url }) => {
+    const coop = findCoop(params[0]);
+    if (!coop || !hasRole(persona, "platform_admin", "htx_member", "coop_manager") || (!hasRole(persona, "platform_admin") && persona.me.org?.ref !== params[0])) return problem(404, "cropcycle.household_not_found", "Không tìm thấy nông hộ trong HTX");
+    const flag = url.searchParams.get("with_seasons");
+    if (flag != null && flag !== "true" && flag !== "false") return validation([{ field: "with_seasons", reason: "true hoặc false" }]);
+    const rows = householdMockRows(coop).filter((h) => h.active).map((h) => {
+      const open = seasons.filter((x) => x.cooperative_ref === params[0] && x.household_ref === h.household_ref && x.status === "open")
+        .sort((a, b) => a.anchor_date.localeCompare(b.anchor_date) || a.season_ref.localeCompare(b.season_ref));
+      return {
+        household_ref: h.household_ref, household_code: `HO${h.household_ref.slice(-4).toUpperCase()}`, label: h.label_unavailable ? null : h.label,
+        label_unavailable: h.label_unavailable, land_area_ha: h.cultivated_area_ha ?? null, active_area_ha: h.active_area_ha, season_count: open.length,
+        seasons: open.map((x) => {
+          const p = mockChecklist(x, false).progress;
+          return { season_ref: x.season_ref, crop_code: x.crop_code, variety_code: x.variety_code, season_code: x.season_code, season_year: x.season_year,
+            area_ha: x.area_ha, status: "open" as const, current_event_id: x.current_event_id, anchor_date: x.anchor_date, expected_harvest_date: x.expected_harvest_date ?? null,
+            progress: { percent: p.percent, done: p.done, total: p.total, skipped: p.skipped, due: p.due, overdue: p.overdue },
+            expected_t: x.yield_estimate?.rice_t ?? null, expected_straw_t: x.yield_estimate?.straw_t ?? null,
+            expected_source: x.yield_estimate ? (x.yield_estimate.entered_rice_t != null ? "entered" as const : "computed" as const) : null };
+        }),
+      };
+    }).filter((h) => flag !== "true" || h.season_count > 0).sort((a, b) => a.household_ref.localeCompare(b.household_ref));
+    return json(paginate(rows, url, 20, 50), 200, { "Cache-Control": "no-store" });
+  },
+}, {
   // AH-153: sản lượng thực tế so với dự kiến của vụ nông hộ (chỉ đọc), hai nhóm, tổng hợp theo bộ lọc.
   method: "GET", pattern: /^\/v1\/cooperatives\/([\w-]+)\/household-yields$/,
   handler: ({ params, persona, url }) => {

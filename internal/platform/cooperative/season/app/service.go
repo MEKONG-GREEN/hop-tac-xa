@@ -108,8 +108,10 @@ type Service struct {
 	Farmers    port.FarmerHouseholds   // liên kết tài khoản ↔ nông hộ; thiếu → vai farmer nhận 503
 	GpsLog     geoport.GpsLog          // log GPS của pf/geo (consumer port.GpsLogConsumer); thiếu → consumer lỗi, giao lại
 	// Sharing (ADR-0020): cấp quyền chia sẻ + sổ đọc của bề mặt đối tác (pf/party); thiếu → 403.
-	Sharing          partyport.PartnerAccess
-	Names            partyport.ActorNames // tùy chọn: tên người phát hành SOP
+	Sharing partyport.PartnerAccess
+	Names   partyport.ActorNames // tùy chọn: tên người phát hành SOP
+	// Labels (AH-125): nhãn đã che của nông hộ qua kho định danh; thiếu → nhãn không có (vẫn trả kế hoạch).
+	Labels           HouseholdLabeler
 	Log              *slog.Logger
 	CalendarMembers  port.CalendarMembers
 	CalendarNotifier port.CalendarNotifier

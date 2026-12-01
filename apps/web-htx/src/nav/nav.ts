@@ -135,6 +135,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/htx/lo-ruong", module: "pf/geo", label: "Lô ruộng & ranh giới", icon: "plot", roles: HTX_READ },
       // AH-39: gắn dòng ma trận KHMV — Thành viên HTX thấy (và thao tác) vụ, nhật ký, sản lượng của HTX mình.
       { href: "/htx/mua-vu", module: "pf/cropcycle", label: "Vụ canh tác", icon: "season", roles: HTX_READ, fn: "KHMV-FN-03-XEM" },
+      // AH-125: Kế hoạch mùa vụ theo nông hộ — Thành viên HTX, Đại diện HTX (chỉ xem), Admin.
+      { href: "/htx/ke-hoach-mua-vu", module: "pf/cropcycle", label: "Kế hoạch mùa vụ", icon: "season", roles: [ROLES.platformAdmin, ROLES.coopManager, ROLES.htxMember], fn: "KHMV-FN-04" },
       { href: "/htx/lich-thoi-vu", module: "pf/cooperative", label: "Lịch thời vụ", icon: "season", roles: HTX_WRITE, fn: "KHMV-FN-03-LICH" },
       { href: "/htx/nhat-ky", module: "pf/cropcycle", label: "Nhật ký canh tác", icon: "journal", roles: HTX_READ, fn: "KHMV-FN-05" },
       { href: "/htx/phe-duyet", module: "pf/cropcycle", label: "Phê duyệt nhật ký", icon: "approve", roles: HTX_WRITE },
