@@ -1150,6 +1150,33 @@ paths:
         "403": {$ref: "#/components/responses/Problem"}
         "404": {$ref: "#/components/responses/Problem"}
         "422": {$ref: "#/components/responses/Problem"}
+# @ag-order: 10035
+  /v1/cooperatives/{ref}/season-plans:
+    parameters:
+      - {name: ref, in: path, required: true, schema: {type: string, format: uuid}}
+    get:
+      operationId: listSeasonPlans
+      summary: Kế hoạch mùa vụ nhóm theo nông hộ (AH-125)
+      description: Chỉ đọc (KHMV-FN-04 R) — Thành viên HTX, Đại diện HTX (chỉ xem, không có thao tác ghi), Admin; phạm vi theo HTX (KH-02), HTX khác bị từ chối (404 household_not_found). Một trang gồm các nông hộ đang tham gia HTX, sắp theo household_ref, tải dần theo hộ (mặc định 20, tối đa 50 hộ). Mỗi hộ có diện tích đất, diện tích đang canh tác và các vụ "Đang canh tác" của HTX kèm tiến độ (như checklist AH-88), sản lượng và rơm dự kiến (giá trị Thành viên nhập, không có thì hệ thống tính — AH-87), ngày thu hoạch dự kiến. Lịch việc của một vụ đọc qua GET …/seasons/{season_ref}/checklist. Nhãn hộ đã che lấy từ kho định danh; kho lỗi → label null, label_unavailable true.
+      parameters:
+        - {name: with_seasons, in: query, schema: {type: boolean, default: false}, description: "Chỉ hộ có vụ đang canh tác"}
+        - {name: cursor, in: query, schema: {type: string, format: uuid}, description: "household_ref cuối của trang trước (next_cursor)"}
+        - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 50, default: 20}}
+      responses:
+        "200":
+          description: Một trang khối hộ
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items: {type: array, items: {$ref: "#/components/schemas/SeasonPlanHousehold"}}
+                  next_cursor: {type: [string, "null"], format: uuid}
+        "401": {$ref: "#/components/responses/Problem"}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
 # @ag-order: 10031
   /v1/cooperatives/{ref}/harvest-batches:
     parameters:
@@ -1296,6 +1323,47 @@ components:
                     needs_confirm: {type: boolean, description: "Sản lượng bằng 0 cần xác nhận"}
                     harvest_id: {type: [string, "null"], format: uuid}
   schemas:
+# @ag-order: 10035
+    SeasonPlanHousehold:
+      type: object
+      required: [household_ref, household_code, label, label_unavailable, land_area_ha, active_area_ha, season_count, seasons]
+      properties:
+        household_ref: {type: string, format: uuid}
+        household_code: {type: string, description: "Mã hộ (không phải dữ liệu cá nhân)"}
+        label: {type: [string, "null"], description: "Họ tên chủ hộ đã che (dữ liệu cá nhân)"}
+        label_unavailable: {type: boolean}
+        land_area_ha: {type: [string, "null"], description: "Diện tích đất trồng trọt (ha); null khi chưa khai"}
+        active_area_ha: {type: string, description: "Tổng diện tích vụ đang canh tác (ha)"}
+        season_count: {type: integer, minimum: 0, description: "Số vụ đang canh tác của HTX"}
+        seasons: {type: array, items: {$ref: "#/components/schemas/SeasonPlanSeason"}}
+# @ag-order: 10035
+    SeasonPlanSeason:
+      type: object
+      required: [season_ref, crop_code, variety_code, season_code, season_year, area_ha, status, current_event_id, anchor_date, expected_harvest_date, progress, expected_t, expected_straw_t, expected_source]
+      properties:
+        season_ref: {type: string, format: uuid}
+        crop_code: {type: string}
+        variety_code: {type: string}
+        season_code: {type: string}
+        season_year: {type: integer}
+        area_ha: {type: string}
+        status: {type: string, enum: [open]}
+        current_event_id: {type: string, format: uuid}
+        anchor_date: {type: string, format: date}
+        expected_harvest_date: {type: [string, "null"], format: date}
+        progress:
+          type: ["object", "null"]
+          required: [percent, done, total, skipped, due, overdue]
+          properties:
+            percent: {type: [string, "null"], description: "Phần trăm việc đã xong (chuỗi decimal)"}
+            done: {type: integer}
+            total: {type: integer}
+            skipped: {type: integer}
+            due: {type: integer}
+            overdue: {type: integer}
+        expected_t: {type: [string, "null"], description: "Sản lượng dự kiến (tấn, 2 chữ số lẻ)"}
+        expected_straw_t: {type: [string, "null"], description: "Rơm dự kiến (tấn); null với cây không phải lúa"}
+        expected_source: {type: [string, "null"], enum: [entered, computed, null]}
 # @ag-order: 10030
     HouseholdYieldItem:
       type: object

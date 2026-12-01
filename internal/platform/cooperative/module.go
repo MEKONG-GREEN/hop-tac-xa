@@ -109,6 +109,9 @@ func New(db tenant.Beginner, clk clock.Clock, deps Deps) *Module {
 	m.plot.SharedReads = m.member // FN-06: thửa của HTX đã duyệt chia sẻ, chỉ đọc
 	m.season = &seasonapp.Service{DB: db, Clock: clk, Scope: deps.Scope, Orgs: deps.Orgs, Plots: m.plot, Params: deps.Params,
 		Catalogs: deps.Catalogs, GpsLog: deps.GpsLog}
+	if deps.Households != nil {
+		m.season.Labels = deps.Households // AH-125: nhãn hộ đã che cho Kế hoạch mùa vụ
+	}
 	m.member.ProductionHistory = seasonapp.HouseholdHistory{DB: db}
 	m.bilateral = &bilateralapp.Service{DB: db, Clock: clk}
 	m.ledger = bilateralapp.Ledger{DB: db, Clock: clk}

@@ -474,6 +474,30 @@ class HouseholdSeasonService {
     return items;
   }
 
+  /// AH-125: một trang Kế hoạch mùa vụ theo nông hộ (chỉ đọc, cần mạng).
+  Future<({List<HouseholdJson> items, String? next})> seasonPlans(
+    String coop, {
+    String? cursor,
+    bool withSeasons = false,
+    int limit = 20,
+  }) async {
+    final result = await api.getJson(
+      '/v1/cooperatives/${Uri.encodeComponent(coop)}/season-plans',
+      query: {
+        'limit': '$limit',
+        'cursor': ?cursor,
+        if (withSeasons) 'with_seasons': 'true',
+      },
+    );
+    return (
+      items: [
+        for (final row in (result['items'] as List? ?? const []))
+          if (row is Map) row.cast<String, Object?>(),
+      ],
+      next: result['next_cursor'] as String?,
+    );
+  }
+
   Future<List<HouseholdJson>> catalog(String catalog) =>
       _cachedPages('/v1/masterdata/catalogs/$catalog');
   Future<List<HouseholdJson>> seasons(String coop, String household) =>

@@ -25,6 +25,7 @@ import 'review_screen.dart';
 import 'staff_screen.dart';
 import 'support_screen.dart';
 import 'season_calendars_screen.dart';
+import 'season_plan_screen.dart';
 import 'sync_queue_screen.dart';
 import 'weather_screen.dart';
 
@@ -128,6 +129,14 @@ class HomeScreen extends ConsumerWidget {
               icon: Icons.calendar_month,
               label: 'Lịch thời vụ',
               onTap: () => open(const SeasonCalendarsScreen()),
+            ),
+          ),
+          (
+            HtxScreen.seasonPlan,
+            BigTile(
+              icon: Icons.event_note,
+              label: 'Kế hoạch mùa vụ',
+              onTap: () => open(const SeasonPlanScreen()),
             ),
           ),
           (

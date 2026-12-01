@@ -14,6 +14,7 @@ const _memberTiles = [
   'Nông hộ',
   'Bản đồ lô ruộng',
   'Lịch thời vụ',
+  'Kế hoạch mùa vụ',
   'Mở vụ hàng loạt',
   'Ghi nhật ký hộ',
   'Nhật ký hàng loạt',
@@ -77,7 +78,7 @@ Future<void> _back(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('[FN-05/AC-01, AH-59] Thành viên HTX: trang chủ đúng 11 ô; nông hộ và bản đồ chỉ '
+  testWidgets('[FN-05/AC-01, AH-59] Thành viên HTX: trang chủ đúng 12 ô; nông hộ và bản đồ chỉ '
       'xem (không gọi, không thêm/sửa/xóa, không sửa ranh); chi tiết lô có nút '
       'ghi nhật ký, khai sản lượng, sửa/hủy vụ', (tester) async {
     final env = _env(const ['htx_member']);

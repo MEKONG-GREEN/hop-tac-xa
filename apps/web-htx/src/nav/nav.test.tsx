@@ -117,6 +117,7 @@ describe("menu App HTX theo vai", () => {
     "/htx/chia-se",
     "/htx/lo-ruong",
     "/htx/mua-vu",
+    "/htx/ke-hoach-mua-vu", // AH-125
     "/htx/lich-thoi-vu",
     "/htx/nhat-ky",
     "/htx/phe-duyet",
@@ -140,8 +141,10 @@ describe("menu App HTX theo vai", () => {
   it("cán bộ KN xem được (chỉ đọc) nhưng không có màn hình phê duyệt và lịch báo cáo HTX", () => {
     for (const id of ["xa", "tinh", "tw"]) {
       const h = hrefs(persona(id));
-      expect(h).toEqual(expect.arrayContaining(HTX_PAGES.filter((x) => !MANAGER_ONLY.includes(x) && !HTX_APP_ONLY.includes(x) && x !== "/htx/lich-thoi-vu")));
+      expect(h).toEqual(expect.arrayContaining(HTX_PAGES.filter((x) => !MANAGER_ONLY.includes(x) && !HTX_APP_ONLY.includes(x) && x !== "/htx/lich-thoi-vu" && x !== "/htx/ke-hoach-mua-vu")));
       expect(h).not.toContain("/htx/lich-thoi-vu");
+      // AH-125: Kế hoạch mùa vụ chỉ cho ba vai App HTX (KHMV-FN-04).
+      expect(h).not.toContain("/htx/ke-hoach-mua-vu");
       for (const x of MANAGER_ONLY) expect(h).not.toContain(x);
     }
     expect(hrefs(persona("cuc")).some((x) => x.startsWith("/htx"))).toBe(false);
@@ -177,6 +180,7 @@ describe("FN-05: menu theo ma trận ba vai App HTX", () => {
     "/htx/chia-se",
     "/htx/lo-ruong",
     "/htx/mua-vu",
+    "/htx/ke-hoach-mua-vu", // AH-125
     "/htx/lich-thoi-vu",
     "/htx/nhat-ky",
     "/htx/phe-duyet",
@@ -190,7 +194,7 @@ describe("FN-05: menu theo ma trận ba vai App HTX", () => {
 
   it("[FN-05/AC-01, AH-39] Thành viên HTX thấy Quản lý nông hộ, Vụ, Nhật ký, Sản lượng; không thấy Tài khoản cán bộ, Danh mục dùng chung", () => {
     const member = persona("htx-member");
-    expect(hrefs(member)).toEqual(["/htx/nong-ho", "/thoi-tiet", "/htx/danh-muc-vat-tu", "/htx/mua-vu", "/htx/lich-thoi-vu", "/htx/nhat-ky", "/htx/san-luong"]);
+    expect(hrefs(member)).toEqual(["/htx/nong-ho", "/thoi-tiet", "/htx/danh-muc-vat-tu", "/htx/mua-vu", "/htx/ke-hoach-mua-vu", "/htx/lich-thoi-vu", "/htx/nhat-ky", "/htx/san-luong"]);
     expect(hrefs(member)).not.toContain("/quan-tri/tai-khoan");
     expect(hrefs(member)).not.toContain("/quan-tri/danh-muc");
     // FN-09/AC-06: Thành viên HTX không có Liên kết & chia sẻ.

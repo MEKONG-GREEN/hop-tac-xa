@@ -10945,6 +10945,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/cooperatives/{ref}/season-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Kế hoạch mùa vụ nhóm theo nông hộ (AH-125)
+         * @description Chỉ đọc (KHMV-FN-04 R) — Thành viên HTX, Đại diện HTX (chỉ xem, không có thao tác ghi), Admin; phạm vi theo HTX (KH-02), HTX khác bị từ chối (404 household_not_found). Một trang gồm các nông hộ đang tham gia HTX, sắp theo household_ref, tải dần theo hộ (mặc định 20, tối đa 50 hộ). Mỗi hộ có diện tích đất, diện tích đang canh tác và các vụ "Đang canh tác" của HTX kèm tiến độ (như checklist AH-88), sản lượng và rơm dự kiến (giá trị Thành viên nhập, không có thì hệ thống tính — AH-87), ngày thu hoạch dự kiến. Lịch việc của một vụ đọc qua GET …/seasons/{season_ref}/checklist. Nhãn hộ đã che lấy từ kho định danh; kho lỗi → label null, label_unavailable true.
+         */
+        get: operations["listSeasonPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/extension/khtc/periods/{id}/report": {
         parameters: {
             query?: never;
@@ -26086,6 +26108,54 @@ export interface components {
             actual_t: string;
             diff_t: string;
             diff_pct: string | null;
+        };
+        SeasonPlanHousehold: {
+            /** Format: uuid */
+            household_ref: string;
+            /** @description Mã hộ (không phải dữ liệu cá nhân) */
+            household_code: string;
+            /** @description Họ tên chủ hộ đã che (dữ liệu cá nhân) */
+            label: string | null;
+            label_unavailable: boolean;
+            /** @description Diện tích đất trồng trọt (ha); null khi chưa khai */
+            land_area_ha: string | null;
+            /** @description Tổng diện tích vụ đang canh tác (ha) */
+            active_area_ha: string;
+            /** @description Số vụ đang canh tác của HTX */
+            season_count: number;
+            seasons: components["schemas"]["SeasonPlanSeason"][];
+        };
+        SeasonPlanSeason: {
+            /** Format: uuid */
+            season_ref: string;
+            crop_code: string;
+            variety_code: string;
+            season_code: string;
+            season_year: number;
+            area_ha: string;
+            /** @enum {string} */
+            status: "open";
+            /** Format: uuid */
+            current_event_id: string;
+            /** Format: date */
+            anchor_date: string;
+            /** Format: date */
+            expected_harvest_date: string | null;
+            progress: {
+                /** @description Phần trăm việc đã xong (chuỗi decimal) */
+                percent: string | null;
+                done: number;
+                total: number;
+                skipped: number;
+                due: number;
+                overdue: number;
+            } | null;
+            /** @description Sản lượng dự kiến (tấn, 2 chữ số lẻ) */
+            expected_t: string | null;
+            /** @description Rơm dự kiến (tấn); null với cây không phải lúa */
+            expected_straw_t: string | null;
+            /** @enum {string|null} */
+            expected_source: "entered" | "computed" | null;
         };
         KHTCReportSupplement: {
             /** Format: uuid */
@@ -52338,6 +52408,42 @@ export interface operations {
             401: components["responses"]["Problem"];
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    listSeasonPlans: {
+        parameters: {
+            query?: {
+                /** @description Chỉ hộ có vụ đang canh tác */
+                with_seasons?: boolean;
+                /** @description household_ref cuối của trang trước (next_cursor) */
+                cursor?: string;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Một trang khối hộ */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SeasonPlanHousehold"][];
+                        /** Format: uuid */
+                        next_cursor: string | null;
+                    };
+                };
+            };
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            422: components["responses"]["Problem"];
         };
     };
     extensionKhtcReportGet: {

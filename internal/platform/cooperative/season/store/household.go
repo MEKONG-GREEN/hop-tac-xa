@@ -63,3 +63,17 @@ func CoopHouseholdSeasons(ctx context.Context, tx pgx.Tx, coop uuid.UUID, status
 	}
 	return collectSeasons(rows)
 }
+
+// OpenSeasonsOfHouseholds liệt kê vụ đang canh tác của HTX thuộc các nông hộ cho trước (AH-125), theo hộ rồi ngày mốc.
+func OpenSeasonsOfHouseholds(ctx context.Context, tx pgx.Tx, coop uuid.UUID, households []uuid.UUID) ([]Season, error) {
+	if len(households) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, "SELECT "+seasonCols+` FROM pf_coop.season_current s
+	 WHERE s.entry_kind='household' AND s.cooperative_ref=$1 AND s.household_ref=ANY($2::uuid[]) AND s.status='open'
+	 ORDER BY s.household_ref, s.sowing_date NULLS LAST, s.season_ref`, coop, uuidStrings(households))
+	if err != nil {
+		return nil, err
+	}
+	return collectSeasons(rows)
+}

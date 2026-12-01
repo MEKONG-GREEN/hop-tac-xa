@@ -34,6 +34,7 @@ func (h Handler) RegisterApp(rg *gin.RouterGroup) {
 	rg.GET("/cooperatives/:ref/household-seasons", h.householdSeasonOverview)
 	// AH-153: sản lượng thực tế so với dự kiến của vụ nông hộ trong HTX (chỉ đọc).
 	rg.GET("/cooperatives/:ref/household-yields", h.householdYields)
+	rg.GET("/cooperatives/:ref/season-plans", h.seasonPlans) // AH-125
 	// AH-177: khai báo sản lượng nhiều vụ nông hộ (bảng nhập nhanh, tệp Excel) và tệp mẫu.
 	rg.POST("/cooperatives/:ref/harvest-batches", h.householdHarvestBatch)
 	httpx.AllowBody(rg, http.MethodPost, "/cooperatives/:ref/harvest-imports", app.MaxImportBytes)
