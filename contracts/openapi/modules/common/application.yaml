@@ -4270,9 +4270,15 @@ paths:
 # @ag-order: 221
   /v1/cropcycle/sops:
     get:
-      summary: Mẫu SOP đã ban hành nhìn thấy được (hệ thống + riêng của HTX người gọi)
+      summary: Mẫu SOP đã ban hành nhìn thấy được (hệ thống + riêng của HTX người gọi); view=authoring — màn soạn SOP (AH-308)
+      description: |
+        Không có `view`: mẫu đã ban hành nhìn thấy được (`KHMV-FN-01` R), như trước.
+        `view=authoring` (AH-308, `KHMV-FN-01-SOP` C): Đại diện HTX thấy SOP đang áp dụng của mọi người (hệ thống + riêng của HTX mình)
+        và mọi SOP do mình tạo (kể cả Nháp, Ngừng áp dụng); Admin thấy mọi mẫu. Vai khác → 403 forbidden. `view` khác → 422.
       operationId: listCropSOPs
       parameters:
+        - {name: view, in: query, schema: {type: string, enum: [authoring]}}
+        - {name: status, in: query, description: "Chỉ dùng với view=authoring", schema: {type: string, enum: [draft, published, retired]}}
         - {name: cursor, in: query, schema: {type: string}}
         - {name: limit, in: query, schema: {type: integer, minimum: 1, maximum: 200, default: 50}}
       responses:
@@ -4288,23 +4294,60 @@ paths:
                   next_cursor: {type: [string, "null"]}
         "401": {$ref: "#/components/responses/Problem"}
         "403": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+    post:
+      summary: Đại diện HTX soạn SOP vào danh mục dùng chung (AH-308, KH-04) — lưu nháp mẫu mới với bản nháp phiên bản 1
+      description: |
+        `KHMV-FN-01-SOP` C: Đại diện HTX, Admin (và vai soạn SOP). SOP của Đại diện HTX luôn là SOP hệ thống, không gắn HTX
+        (`scope`, `cooperative_ref` gửi lên bị bỏ qua); phát hành xong mọi HTX chọn được khi mở vụ, không cần Admin duyệt.
+        Kiểm như Admin API `createCropSOP`. Tên trùng (chuẩn hóa) → 409 cropcycle.sop_name_taken, `errors[].field` = `name`.
+      operationId: appCreateCropSOP
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, crop, anchor_name, stages, steps]
+              properties:
+                code: {type: string, pattern: "^[A-Z0-9][A-Z0-9_.-]{1,39}$", description: "Bỏ trống → hệ thống sinh mã"}
+                name: {type: string, maxLength: 200, description: "Duy nhất (không phân biệt hoa thường, khoảng trắng)"}
+                crop: {type: string}
+                variety_code: {type: [string, "null"]}
+                anchor_name: {type: string, maxLength: 100}
+                scope: {type: string, enum: [system, htx], default: system, description: "Đại diện HTX: luôn system"}
+                cooperative_ref: {type: [string, "null"], format: uuid}
+                standard: {type: string}
+                description: {type: string, maxLength: 2000}
+                stages: {type: array, maxItems: 30, items: {$ref: "#/components/schemas/CropSOPStage"}}
+                steps: {type: array, maxItems: 100, items: {$ref: "#/components/schemas/CropSOPStepInput"}}
+                change_note: {type: string}
+      responses:
+        "201": {description: Đã tạo, content: {application/json: {schema: {$ref: "#/components/schemas/CropSOP"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
 # @ag-order: 222
   /v1/cropcycle/sops/{ref}:
     get:
-      summary: Mẫu SOP kèm các phiên bản ĐÃ PHÁT HÀNH
+      summary: Mẫu SOP kèm các phiên bản ĐÃ PHÁT HÀNH; view=authoring — SOP của mình kèm mọi phiên bản (AH-308)
       operationId: getCropSOP
       parameters:
         - {name: ref, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: view, in: query, description: "authoring: Đại diện HTX đọc SOP mình tạo kèm bản nháp; SOP người khác như mặc định; nháp người khác → 404", schema: {type: string, enum: [authoring]}}
       responses:
         "200": {description: Mẫu, content: {application/json: {schema: {$ref: "#/components/schemas/CropSOP"}}}}
         "404": {$ref: "#/components/responses/Problem"}
 # @ag-order: 223
   /v1/cropcycle/sop-versions/{id}:
     get:
-      summary: Một phiên bản SOP đã phát hành (bước, mốc thu hoạch)
+      summary: Một phiên bản SOP đã phát hành (bước, mốc thu hoạch); view=authoring — cả bản nháp của SOP mình tạo (AH-308)
       operationId: getCropSOPVersion
       parameters:
         - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+        - {name: view, in: query, schema: {type: string, enum: [authoring]}}
       responses:
         "200":
           description: Phiên bản
@@ -7300,7 +7343,7 @@ components:
 # @ag-order: 744
     CropSOPTemplate:
       type: object
-      required: [ref, code, name, crop, anchor_name, scope, status, latest_version]
+      required: [ref, code, name, crop, anchor_name, scope, status, latest_version, created_by]
       properties:
         ref: {type: string, format: uuid}
         code: {type: string}
@@ -7317,6 +7360,7 @@ components:
         source_template_ref: {type: [string, "null"], format: uuid}
         latest_version: {type: integer}
         published_version: {type: [integer, "null"]}
+        created_by: {type: string, format: uuid, description: "Tài khoản tạo SOP — Đại diện HTX chỉ sửa SOP của mình (AH-308)"}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
 # @ag-order: 745
@@ -7341,6 +7385,7 @@ components:
         authored_by: {type: string, format: uuid}
         authored_at: {type: string, format: date-time}
         published_by: {type: [string, "null"], format: uuid}
+        published_by_display: {type: [string, "null"], description: "Tên người phát hành tra từ danh bạ — chỉ khi view=authoring; không tra được thì không có"}
         published_at: {type: [string, "null"], format: date-time}
 # @ag-order: 746
     CropSOP:

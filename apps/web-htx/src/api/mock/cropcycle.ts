@@ -185,7 +185,7 @@ function version(template_ref: string, no: number, c: SopContent, status: "draft
   };
 }
 
-function template(n: number, code: string, name: string, scope: "system" | "htx", coop: string | null, status: CropSOPTemplate["status"], latest: number, published: number | null, standard: string | null): CropSOPTemplate {
+function template(n: number, code: string, name: string, scope: "system" | "htx", coop: string | null, status: CropSOPTemplate["status"], latest: number, published: number | null, standard: string | null, createdBy = ADMIN_OTHER): CropSOPTemplate {
   const at = new Date(Date.now() - (120 - n) * 86_400_000).toISOString();
   return {
     ref: hexId(n, "50b0"),
@@ -203,6 +203,7 @@ function template(n: number, code: string, name: string, scope: "system" | "htx"
     source_template_ref: null,
     latest_version: latest,
     published_version: published,
+    created_by: createdBy,
     created_at: at,
     updated_at: at,
   };
@@ -214,7 +215,7 @@ const BINDINGS: CropVarietyBinding[] = [];
 function seedSops(): void {
   const t1 = template(1, "SOP-LUA-CLC", "Quy trình lúa chất lượng cao, phát thải thấp", "system", null, "published", 1, 1, "Đề án 1 triệu ha");
   const t2 = template(2, "SOP-ST25", "Quy trình lúa thơm ST25", "system", null, "published", 1, 1, "VietGAP");
-  const t3 = template(3, "SOP-OM18-NHAP", "Quy trình OM18 vùng ngập (bản nháp)", "system", null, "draft", 1, null, null);
+  const t3 = template(3, "SOP-OM18-NHAP", "Quy trình OM18 vùng ngập (bản nháp)", "system", null, "draft", 1, null, null, SETTER);
   const htx = htxCoop();
   const t4 = template(4, "SOP-HTX-RIENG", `Quy trình riêng ${htx.api.name}`, "htx", htx.api.ref, "published", 1, 1, null);
   const t3Tasks = CLC_TASKS.map((t): (typeof CLC_TASKS)[number] => (t[2] === "thu_hoach" ? [t[0], t[1], t[2], dr(97, 102), t[4]] : t));
@@ -855,7 +856,279 @@ function logContentErrors(body: Record<string, unknown>): Response | null {
   return errors.length ? validation(errors) : null;
 }
 
+/**
+ * Ghi SOP — dùng chung cho Admin API và Application API (AH-308): vai soạn SOP toàn quyền; Đại diện HTX tạo, nhân bản
+ * SOP dùng chung và chỉ sửa, tạo phiên bản, phát hành, ngừng áp dụng, xóa SOP do mình tạo. Nhập Excel và gắn giống chỉ ở
+ * Admin API (cropcycleAdminRoutes).
+ */
+const sopWriteRoutes: Route[] = [
+  {
+    method: "POST",
+    pattern: /^\/v1\/cropcycle\/sops$/,
+    handler: ({ body, persona }) => {
+      ensure();
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const b = bodyOf(body);
+      const code = typeof b.code === "string" && b.code.trim() ? b.code.trim() : autoCode();
+      if (!CODE.test(code)) return validation([{ field: "code", reason: "Mã chữ in hoa/số, 2–40 ký tự (A-Z 0-9 _ . -)" }]);
+      const bad = infoErrors(b);
+      if (bad) return bad;
+      const norm = normalizeSop(b.stages, b.steps);
+      if (norm instanceof Response) return norm;
+      const c = resolveMock(norm);
+      if (c instanceof Response) return c;
+      const name = String(b.name);
+      if (SOPS.some((x) => normName(x.t.name) === normName(name))) return nameTaken();
+      if (SOPS.some((x) => x.t.code === code)) return problem(409, "cropcycle.sop_code_taken", "Code taken");
+      const scope = b.scope === "htx" && !w.own ? "htx" : "system";
+      const rec = newTemplate(persona, {
+        code,
+        name,
+        crop: String(b.crop).trim(),
+        variety: typeof b.variety_code === "string" && b.variety_code.trim() ? b.variety_code.trim() : null,
+        anchor: String(b.anchor_name).trim(),
+        scope,
+        coop: scope === "htx" && typeof b.cooperative_ref === "string" ? b.cooperative_ref : null,
+        standard: typeof b.standard === "string" && b.standard ? b.standard : null,
+        description: typeof b.description === "string" && b.description ? b.description : null,
+        content: c,
+        note: typeof b.change_note === "string" && b.change_note ? b.change_note : null,
+        source: null,
+      });
+      return json(sopOut(rec, false), 201);
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/info$/,
+    handler: ({ params, body, persona }) => {
+      ensure();
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const rec = SOPS.find((x) => x.t.ref === params[0]);
+      if (!rec) return problem(404, "cropcycle.sop_not_found", "Not found");
+      const owner = notOwner(w, rec);
+      if (owner) return owner;
+      const b = bodyOf(body);
+      const bad = infoErrors(b);
+      if (bad) return bad;
+      if (rec.t.status !== "draft" || rec.t.published_version !== null) return problem(409, "cropcycle.sop_state", "SOP đã phát hành — thông tin chung không đổi; nội dung sửa bằng phiên bản mới");
+      const name = String(b.name);
+      if (SOPS.some((x) => x !== rec && normName(x.t.name) === normName(name))) return nameTaken();
+      Object.assign(rec.t, {
+        name: name.trim(),
+        crop: String(b.crop).trim(),
+        variety_code: typeof b.variety_code === "string" && b.variety_code.trim() ? b.variety_code.trim() : null,
+        anchor_name: String(b.anchor_name).trim(),
+        updated_at: nowIso(),
+      });
+      return json(sopOut(rec, false));
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/versions$/,
+    handler: ({ params, body, persona }) => {
+      ensure();
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const rec = SOPS.find((x) => x.t.ref === params[0]);
+      if (!rec) return problem(404, "cropcycle.sop_not_found", "Not found");
+      const owner = notOwner(w, rec);
+      if (owner) return owner;
+      if (rec.t.status === "retired" || rec.versions.some((v) => v.status === "draft")) return problem(409, "cropcycle.sop_state", "SOP state");
+      const b = bodyOf(body);
+      const prev = rec.versions.at(-1)!;
+      let c: SopContent | Response = { stages: prev.stages, steps: prev.steps };
+      if (b.steps !== null && b.steps !== undefined) {
+        const norm = normalizeSop(b.stages, b.steps);
+        c = norm instanceof Response ? norm : resolveMock(norm);
+      }
+      if (c instanceof Response) return c;
+      const at = nowIso();
+      const h = harvestOf(c.steps);
+      rec.versions.push({ id: uuidv7(), template_ref: rec.t.ref, version_no: prev.version_no + 1, status: "draft", stages: c.stages, steps: c.steps, harvest_day_offset: h.off, harvest_window_days: h.win, source_version_ref: prev.id, change_note: typeof b.change_note === "string" ? b.change_note : null, authored_by: persona.me.actor_ref, authored_at: at, published_by: null, published_at: null });
+      Object.assign(rec.t, { latest_version: prev.version_no + 1, updated_at: at });
+      return json(sopOut(rec, false), 201);
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/clone$/,
+    handler: ({ params, body, persona }) => {
+      ensure();
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const src = SOPS.find((x) => x.t.ref === params[0]);
+      if (!src || !sopSeen(w, src.t)) return problem(404, "cropcycle.sop_not_found", "Not found");
+      const b = bodyOf(body);
+      const name = typeof b.name === "string" ? b.name : "";
+      if (!name.trim()) return validation([{ field: "name", reason: "bắt buộc" }]);
+      // Trường không gửi (hoặc giống null) → lấy của SOP nguồn; giống là chuỗi rỗng → SOP chung của loại cây (AH-21 AC1).
+      const crop = typeof b.crop === "string" ? b.crop.trim() : src.t.crop;
+      const variety = typeof b.variety_code === "string" ? b.variety_code.trim() : (src.t.variety_code ?? "");
+      const anchor = typeof b.anchor_name === "string" ? b.anchor_name.trim() : src.t.anchor_name;
+      const bad = infoErrors({ name, crop, variety_code: variety, anchor_name: anchor });
+      if (bad) return bad;
+      if (SOPS.some((x) => normName(x.t.name) === normName(name))) return nameTaken();
+      let code = typeof b.code === "string" && b.code.trim() ? b.code.trim() : `${src.t.code}-BS${SOPS.length + 1}`.slice(0, 40);
+      if (!CODE.test(code)) return validation([{ field: "code", reason: "Mã chữ in hoa/số, 2–40 ký tự" }]);
+      if (SOPS.some((x) => x.t.code === code)) {
+        if (b.code) return problem(409, "cropcycle.sop_code_taken", "Code taken");
+        code = `${code}-${Date.now() % 1000}`;
+      }
+      const base = src.versions.filter((v) => v.status === "published").at(-1) ?? src.versions.at(-1)!;
+      const rec = newTemplate(persona, {
+        code,
+        name,
+        crop,
+        variety: variety || null,
+        anchor,
+        scope: w.own ? "system" : b.scope === "htx" ? "htx" : src.t.scope,
+        coop: w.own ? null : typeof b.cooperative_ref === "string" ? b.cooperative_ref : src.t.cooperative_ref ?? null,
+        standard: src.t.standard ?? null,
+        description: src.t.description ?? null,
+        content: { stages: base.stages.map((s) => ({ ...s })), steps: base.steps.map((s) => ({ ...s })) },
+        note: `Nhân bản từ ${src.t.code} phiên bản ${base.version_no}`,
+        source: src.t.ref,
+      });
+      rec.versions[0]!.source_version_ref = base.id;
+      return json(sopOut(rec, false), 201);
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/retire$/,
+    handler: ({ params, body, persona }) => {
+      ensure();
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const rec = SOPS.find((x) => x.t.ref === params[0]);
+      if (!rec) return problem(404, "cropcycle.sop_not_found", "Not found");
+      const owner = notOwner(w, rec);
+      if (owner) return owner;
+      const reason = reasonOf(body);
+      if (reason.length < 10) return validation([{ field: "reason", reason: "tối thiểu 10 ký tự" }]);
+      if (rec.t.status === "retired") return problem(409, "cropcycle.sop_state", "Already retired");
+      Object.assign(rec.t, { status: "retired", status_reason: reason, updated_at: nowIso() });
+      return json(sopOut(rec, false));
+    },
+  },
+  {
+    // Đánh dấu đã xóa SOP chưa phát hành lần nào (AH-21, Q-46); giả lập bỏ khỏi danh sách như máy chủ lọc deleted_at.
+    // SOP đã phát hành chỉ ngừng áp dụng được.
+    method: "POST",
+    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/delete$/,
+    handler: ({ params, persona }) => {
+      ensure();
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const i = SOPS.findIndex((x) => x.t.ref === params[0]);
+      const rec = SOPS[i];
+      if (!rec) return problem(404, "cropcycle.sop_not_found", "Not found");
+      const owner = notOwner(w, rec);
+      if (owner) return owner;
+      const used = SEASONS.some((x) => x.s.sop_template_ref === rec.t.ref);
+      if (rec.t.status !== "draft" || rec.t.published_version !== null || used) {
+        return problem(409, "cropcycle.sop_not_deletable", "SOP đã phát hành không xóa được — chỉ ngừng áp dụng được.");
+      }
+      SOPS.splice(i, 1);
+      return json({ ref: rec.t.ref, deleted: true });
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/v1\/cropcycle\/sop-versions\/([\w-]+)\/steps$/,
+    handler: ({ params, body, persona }) => {
+      ensure();
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const f = findVersion(params[0]);
+      if (!f) return problem(404, "cropcycle.sop_not_found", "Not found");
+      const owner = notOwner(w, f.rec);
+      if (owner) return owner;
+      if (f.v.status !== "draft" || f.rec.t.status === "retired") return problem(409, "cropcycle.sop_state", "Published is immutable");
+      const b = bodyOf(body);
+      const norm = normalizeSop(b.stages, b.steps);
+      if (norm instanceof Response) return norm;
+      const c = resolveMock(norm);
+      if (c instanceof Response) return c;
+      const h = harvestOf(c.steps);
+      Object.assign(f.v, { stages: c.stages, steps: c.steps, harvest_day_offset: h.off, harvest_window_days: h.win, change_note: typeof b.change_note === "string" ? b.change_note : f.v.change_note });
+      f.rec.t.updated_at = nowIso();
+      return json(sopOut(f.rec, false));
+    },
+  },
+  {
+    method: "POST",
+    pattern: /^\/v1\/cropcycle\/sop-versions\/([\w-]+)\/publish$/,
+    handler: ({ params, persona }) => {
+      ensure();
+      // Phát hành một bước bởi vai soạn (AH-8): không còn luật người phát hành khác người soạn.
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const f = findVersion(params[0]);
+      if (!f) return problem(404, "cropcycle.sop_not_found", "Not found");
+      const owner = notOwner(w, f.rec);
+      if (owner) return owner;
+      if (f.v.status !== "draft" || f.rec.t.status === "retired") return problem(409, "cropcycle.sop_state", "SOP state");
+      const block = publishBlock(f.v);
+      if (block) return block;
+      const at = nowIso();
+      Object.assign(f.v, { status: "published", published_by: persona.me.actor_ref, published_at: at });
+      Object.assign(f.rec.t, { status: "published", published_version: f.v.version_no, updated_at: at });
+      return json(sopOut(f.rec, false));
+    },
+  },
+];
+
 export const cropcycleAppRoutes: Route[] = [
+  // --- AH-308: màn soạn SOP của Đại diện HTX qua Application API (?view=authoring) và các route ghi SOP ---
+  ...sopWriteRoutes,
+  {
+    method: "GET",
+    pattern: /^\/v1\/cropcycle\/sops$/,
+    match: (url) => url.searchParams.has("view"),
+    handler: ({ url, persona }) => {
+      ensure();
+      if (url.searchParams.get("view") !== "authoring") return validation([{ field: "view", reason: "chỉ nhận authoring" }]);
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const status = url.searchParams.get("status");
+      const own = (t: CropSOPTemplate) => !w.own || t.created_by === w.actor;
+      const list = SOPS.map((x) => x.t).filter((t) => (own(t) || (t.status === "published" && sopSeen(w, t))) && (!status || t.status === status));
+      return json(paginate(list, url));
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)$/,
+    match: (url) => url.searchParams.has("view"),
+    handler: ({ url, params, persona }) => {
+      ensure();
+      if (url.searchParams.get("view") !== "authoring") return validation([{ field: "view", reason: "chỉ nhận authoring" }]);
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const rec = SOPS.find((x) => x.t.ref === params[0]);
+      if (!rec || !sopSeen(w, rec.t)) return problem(404, "cropcycle.sop_not_found", "Not found");
+      return json(sopOut(rec, notOwner(w, rec) !== null));
+    },
+  },
+  {
+    method: "GET",
+    pattern: /^\/v1\/cropcycle\/sop-versions\/([\w-]+)$/,
+    match: (url) => url.searchParams.has("view"),
+    handler: ({ url, params, persona }) => {
+      ensure();
+      if (url.searchParams.get("view") !== "authoring") return validation([{ field: "view", reason: "chỉ nhận authoring" }]);
+      const w = sopWriter(persona);
+      if (w instanceof Response) return w;
+      const f = findVersion(params[0]);
+      const ok = f && (notOwner(w, f.rec) === null || (f.v.status === "published" && sopSeen(w, f.rec.t)));
+      return f && ok ? json({ version: versionOut(f.rec.t, f.v, true), template: f.rec.t }) : problem(404, "cropcycle.sop_not_found", "Not found");
+    },
+  },
   // --- SOP đã ban hành ---
   {
     method: "GET",
@@ -1484,10 +1757,30 @@ function sopAdminDenied(p: MockPersona, write: boolean): Response | null {
   const ok = write ? hasRole(p, "sop_admin", "platform_admin") : hasRole(p, "sop_admin", "param_approver", "platform_admin");
   return ok ? null : problem(403, "forbidden", "Forbidden");
 }
+
+/**
+ * Người soạn SOP (giả lập sopAuthorAccess của máy chủ, AH-308): vai soạn SOP toàn quyền; Đại diện HTX (vai có hiệu lực,
+ * dòng KHMV-FN-01-SOP) chỉ sửa SOP do mình tạo — `own`. Vai khác → 403.
+ */
+type SopWriter = { own: boolean; actor: string; coop: string | null };
+function sopWriter(p: MockPersona): SopWriter | Response {
+  if (hasRole(p, "sop_admin", "platform_admin")) return { own: false, actor: p.me.actor_ref, coop: null };
+  if (hasRole(p, "coop_manager")) return { own: true, actor: p.me.actor_ref, coop: p.me.org?.ref ?? null };
+  return problem(403, "forbidden", "Forbidden");
+}
+/** Đại diện HTX sửa SOP không phải của mình → 403 cropcycle.sop_not_owner. */
+function notOwner(w: SopWriter, rec: SopRec): Response | null {
+  return w.own && rec.t.created_by !== w.actor ? problem(403, "cropcycle.sop_not_owner", "Chỉ người tạo SOP hoặc Admin được sửa SOP này.") : null;
+}
+/** Chế độ soạn: SOP của mình (mọi trạng thái), SOP người khác đã phát hành nhìn thấy được. */
+function sopSeen(w: SopWriter, t: CropSOPTemplate): boolean {
+  return !w.own || t.created_by === w.actor || (t.published_version !== null && (t.scope === "system" || t.cooperative_ref === w.coop));
+}
+const nameTaken = () => problem(409, "cropcycle.sop_name_taken", "Name taken", { errors: [{ field: "name", reason: "Tên SOP này đã tồn tại, vui lòng chọn tên khác." }] });
 function newTemplate(p: MockPersona, o: { code: string; name: string; crop: string; variety: string | null; anchor: string; scope: "system" | "htx"; coop: string | null; standard: string | null; description: string | null; content: SopContent; note: string | null; source: string | null }): SopRec {
   const at = nowIso();
   const ref = uuidv7();
-  const t: CropSOPTemplate = { ref, code: o.code, name: o.name.trim(), crop: o.crop, variety_code: o.variety, anchor_name: o.anchor, scope: o.scope, cooperative_ref: o.coop, standard: o.standard, description: o.description, status: "draft", status_reason: null, source_template_ref: o.source, latest_version: 1, published_version: null, created_at: at, updated_at: at };
+  const t: CropSOPTemplate = { ref, code: o.code, name: o.name.trim(), crop: o.crop, variety_code: o.variety, anchor_name: o.anchor, scope: o.scope, cooperative_ref: o.coop, standard: o.standard, description: o.description, status: "draft", status_reason: null, source_template_ref: o.source, latest_version: 1, published_version: null, created_by: p.me.actor_ref, created_at: at, updated_at: at };
   const h = harvestOf(o.content.steps);
   const v: VersionRec = { id: uuidv7(), template_ref: ref, version_no: 1, status: "draft", stages: o.content.stages, steps: o.content.steps, harvest_day_offset: h.off, harvest_window_days: h.win, source_version_ref: null, change_note: o.note, authored_by: p.me.actor_ref, authored_at: at, published_by: null, published_at: null };
   const rec = { t, versions: [v] };
@@ -1506,6 +1799,8 @@ const MOCK_SOP_IMPORT_ROWS = [
 ];
 
 export const cropcycleAdminRoutes: Route[] = [
+  // Ghi SOP: cùng luật ở Admin API và Application API (AH-308).
+  ...sopWriteRoutes,
   // AH-38: nhập SOP từ Excel. Giả lập không đọc được .xlsx nên theo quy ước: thân là tệp .xlsx (bắt đầu "PK") → thành công,
   // tạo SOP Nháp minh hoạ; thân rỗng → 422 sop_import_invalid; thân khác → 422 sop_import_rows với ba dòng lỗi mẫu.
   {
@@ -1560,43 +1855,6 @@ export const cropcycleAdminRoutes: Route[] = [
     },
   },
   {
-    method: "POST",
-    pattern: /^\/v1\/cropcycle\/sops$/,
-    handler: ({ body, persona }) => {
-      ensure();
-      const d = sopAdminDenied(persona, true);
-      if (d) return d;
-      const b = bodyOf(body);
-      const code = typeof b.code === "string" && b.code.trim() ? b.code.trim() : autoCode();
-      if (!CODE.test(code)) return validation([{ field: "code", reason: "Mã chữ in hoa/số, 2–40 ký tự (A-Z 0-9 _ . -)" }]);
-      const bad = infoErrors(b);
-      if (bad) return bad;
-      const norm = normalizeSop(b.stages, b.steps);
-      if (norm instanceof Response) return norm;
-      const c = resolveMock(norm);
-      if (c instanceof Response) return c;
-      const name = String(b.name);
-      if (SOPS.some((x) => normName(x.t.name) === normName(name))) return problem(409, "cropcycle.sop_name_taken", "Name taken");
-      if (SOPS.some((x) => x.t.code === code)) return problem(409, "cropcycle.sop_code_taken", "Code taken");
-      const scope = b.scope === "htx" ? "htx" : "system";
-      const rec = newTemplate(persona, {
-        code,
-        name,
-        crop: String(b.crop).trim(),
-        variety: typeof b.variety_code === "string" && b.variety_code.trim() ? b.variety_code.trim() : null,
-        anchor: String(b.anchor_name).trim(),
-        scope,
-        coop: scope === "htx" && typeof b.cooperative_ref === "string" ? b.cooperative_ref : null,
-        standard: typeof b.standard === "string" && b.standard ? b.standard : null,
-        description: typeof b.description === "string" && b.description ? b.description : null,
-        content: c,
-        note: typeof b.change_note === "string" && b.change_note ? b.change_note : null,
-        source: null,
-      });
-      return json(sopOut(rec, false), 201);
-    },
-  },
-  {
     method: "GET",
     pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)$/,
     handler: ({ params, persona }) => {
@@ -1608,136 +1866,6 @@ export const cropcycleAdminRoutes: Route[] = [
     },
   },
   {
-    method: "POST",
-    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/info$/,
-    handler: ({ params, body, persona }) => {
-      ensure();
-      const d = sopAdminDenied(persona, true);
-      if (d) return d;
-      const rec = SOPS.find((x) => x.t.ref === params[0]);
-      if (!rec) return problem(404, "cropcycle.sop_not_found", "Not found");
-      const b = bodyOf(body);
-      const bad = infoErrors(b);
-      if (bad) return bad;
-      if (rec.t.status !== "draft" || rec.t.published_version !== null) return problem(409, "cropcycle.sop_state", "SOP đã phát hành — thông tin chung không đổi; nội dung sửa bằng phiên bản mới");
-      const name = String(b.name);
-      if (SOPS.some((x) => x !== rec && normName(x.t.name) === normName(name))) return problem(409, "cropcycle.sop_name_taken", "Name taken");
-      Object.assign(rec.t, {
-        name: name.trim(),
-        crop: String(b.crop).trim(),
-        variety_code: typeof b.variety_code === "string" && b.variety_code.trim() ? b.variety_code.trim() : null,
-        anchor_name: String(b.anchor_name).trim(),
-        updated_at: nowIso(),
-      });
-      return json(sopOut(rec, false));
-    },
-  },
-  {
-    method: "POST",
-    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/versions$/,
-    handler: ({ params, body, persona }) => {
-      ensure();
-      const d = sopAdminDenied(persona, true);
-      if (d) return d;
-      const rec = SOPS.find((x) => x.t.ref === params[0]);
-      if (!rec) return problem(404, "cropcycle.sop_not_found", "Not found");
-      if (rec.t.status === "retired" || rec.versions.some((v) => v.status === "draft")) return problem(409, "cropcycle.sop_state", "SOP state");
-      const b = bodyOf(body);
-      const prev = rec.versions.at(-1)!;
-      let c: SopContent | Response = { stages: prev.stages, steps: prev.steps };
-      if (b.steps !== null && b.steps !== undefined) {
-        const norm = normalizeSop(b.stages, b.steps);
-        c = norm instanceof Response ? norm : resolveMock(norm);
-      }
-      if (c instanceof Response) return c;
-      const at = nowIso();
-      const h = harvestOf(c.steps);
-      rec.versions.push({ id: uuidv7(), template_ref: rec.t.ref, version_no: prev.version_no + 1, status: "draft", stages: c.stages, steps: c.steps, harvest_day_offset: h.off, harvest_window_days: h.win, source_version_ref: prev.id, change_note: typeof b.change_note === "string" ? b.change_note : null, authored_by: persona.me.actor_ref, authored_at: at, published_by: null, published_at: null });
-      Object.assign(rec.t, { latest_version: prev.version_no + 1, updated_at: at });
-      return json(sopOut(rec, false), 201);
-    },
-  },
-  {
-    method: "POST",
-    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/clone$/,
-    handler: ({ params, body, persona }) => {
-      ensure();
-      const d = sopAdminDenied(persona, true);
-      if (d) return d;
-      const src = SOPS.find((x) => x.t.ref === params[0]);
-      if (!src) return problem(404, "cropcycle.sop_not_found", "Not found");
-      const b = bodyOf(body);
-      const name = typeof b.name === "string" ? b.name : "";
-      if (!name.trim()) return validation([{ field: "name", reason: "bắt buộc" }]);
-      // Trường không gửi (hoặc giống null) → lấy của SOP nguồn; giống là chuỗi rỗng → SOP chung của loại cây (AH-21 AC1).
-      const crop = typeof b.crop === "string" ? b.crop.trim() : src.t.crop;
-      const variety = typeof b.variety_code === "string" ? b.variety_code.trim() : (src.t.variety_code ?? "");
-      const anchor = typeof b.anchor_name === "string" ? b.anchor_name.trim() : src.t.anchor_name;
-      const bad = infoErrors({ name, crop, variety_code: variety, anchor_name: anchor });
-      if (bad) return bad;
-      if (SOPS.some((x) => normName(x.t.name) === normName(name))) return problem(409, "cropcycle.sop_name_taken", "Name taken");
-      let code = typeof b.code === "string" && b.code.trim() ? b.code.trim() : `${src.t.code}-BS${SOPS.length + 1}`.slice(0, 40);
-      if (!CODE.test(code)) return validation([{ field: "code", reason: "Mã chữ in hoa/số, 2–40 ký tự" }]);
-      if (SOPS.some((x) => x.t.code === code)) {
-        if (b.code) return problem(409, "cropcycle.sop_code_taken", "Code taken");
-        code = `${code}-${Date.now() % 1000}`;
-      }
-      const base = src.versions.filter((v) => v.status === "published").at(-1) ?? src.versions.at(-1)!;
-      const rec = newTemplate(persona, {
-        code,
-        name,
-        crop,
-        variety: variety || null,
-        anchor,
-        scope: b.scope === "htx" ? "htx" : src.t.scope,
-        coop: typeof b.cooperative_ref === "string" ? b.cooperative_ref : src.t.cooperative_ref ?? null,
-        standard: src.t.standard ?? null,
-        description: src.t.description ?? null,
-        content: { stages: base.stages.map((s) => ({ ...s })), steps: base.steps.map((s) => ({ ...s })) },
-        note: `Nhân bản từ ${src.t.code} phiên bản ${base.version_no}`,
-        source: src.t.ref,
-      });
-      rec.versions[0]!.source_version_ref = base.id;
-      return json(sopOut(rec, false), 201);
-    },
-  },
-  {
-    method: "POST",
-    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/retire$/,
-    handler: ({ params, body, persona }) => {
-      ensure();
-      const d = sopAdminDenied(persona, true);
-      if (d) return d;
-      const rec = SOPS.find((x) => x.t.ref === params[0]);
-      if (!rec) return problem(404, "cropcycle.sop_not_found", "Not found");
-      const reason = reasonOf(body);
-      if (reason.length < 10) return validation([{ field: "reason", reason: "tối thiểu 10 ký tự" }]);
-      if (rec.t.status === "retired") return problem(409, "cropcycle.sop_state", "Already retired");
-      Object.assign(rec.t, { status: "retired", status_reason: reason, updated_at: nowIso() });
-      return json(sopOut(rec, false));
-    },
-  },
-  {
-    // Đánh dấu đã xóa SOP chưa phát hành lần nào (AH-21, Q-46); giả lập bỏ khỏi danh sách như máy chủ lọc deleted_at.
-    // SOP đã phát hành chỉ ngừng áp dụng được.
-    method: "POST",
-    pattern: /^\/v1\/cropcycle\/sops\/([\w-]+)\/delete$/,
-    handler: ({ params, persona }) => {
-      ensure();
-      const d = sopAdminDenied(persona, true);
-      if (d) return d;
-      const i = SOPS.findIndex((x) => x.t.ref === params[0]);
-      const rec = SOPS[i];
-      if (!rec) return problem(404, "cropcycle.sop_not_found", "Not found");
-      const used = SEASONS.some((x) => x.s.sop_template_ref === rec.t.ref);
-      if (rec.t.status !== "draft" || rec.t.published_version !== null || used) {
-        return problem(409, "cropcycle.sop_not_deletable", "SOP đã phát hành không xóa được — chỉ ngừng áp dụng được.");
-      }
-      SOPS.splice(i, 1);
-      return json({ ref: rec.t.ref, deleted: true });
-    },
-  },
-  {
     method: "GET",
     pattern: /^\/v1\/cropcycle\/sop-versions\/([\w-]+)$/,
     handler: ({ params, persona }) => {
@@ -1746,46 +1874,6 @@ export const cropcycleAdminRoutes: Route[] = [
       if (d) return d;
       const f = findVersion(params[0]);
       return f ? json({ version: versionOut(f.rec.t, f.v, true), template: f.rec.t }) : problem(404, "cropcycle.sop_not_found", "Not found");
-    },
-  },
-  {
-    method: "POST",
-    pattern: /^\/v1\/cropcycle\/sop-versions\/([\w-]+)\/steps$/,
-    handler: ({ params, body, persona }) => {
-      ensure();
-      const d = sopAdminDenied(persona, true);
-      if (d) return d;
-      const f = findVersion(params[0]);
-      if (!f) return problem(404, "cropcycle.sop_not_found", "Not found");
-      if (f.v.status !== "draft" || f.rec.t.status === "retired") return problem(409, "cropcycle.sop_state", "Published is immutable");
-      const b = bodyOf(body);
-      const norm = normalizeSop(b.stages, b.steps);
-      if (norm instanceof Response) return norm;
-      const c = resolveMock(norm);
-      if (c instanceof Response) return c;
-      const h = harvestOf(c.steps);
-      Object.assign(f.v, { stages: c.stages, steps: c.steps, harvest_day_offset: h.off, harvest_window_days: h.win, change_note: typeof b.change_note === "string" ? b.change_note : f.v.change_note });
-      f.rec.t.updated_at = nowIso();
-      return json(sopOut(f.rec, false));
-    },
-  },
-  {
-    method: "POST",
-    pattern: /^\/v1\/cropcycle\/sop-versions\/([\w-]+)\/publish$/,
-    handler: ({ params, persona }) => {
-      ensure();
-      // Phát hành một bước bởi vai soạn (AH-8): không còn luật người phát hành khác người soạn.
-      const d = sopAdminDenied(persona, true);
-      if (d) return d;
-      const f = findVersion(params[0]);
-      if (!f) return problem(404, "cropcycle.sop_not_found", "Not found");
-      if (f.v.status !== "draft" || f.rec.t.status === "retired") return problem(409, "cropcycle.sop_state", "SOP state");
-      const block = publishBlock(f.v);
-      if (block) return block;
-      const at = nowIso();
-      Object.assign(f.v, { status: "published", published_by: persona.me.actor_ref, published_at: at });
-      Object.assign(f.rec.t, { status: "published", published_version: f.v.version_no, updated_at: at });
-      return json(sopOut(f.rec, false));
     },
   },
   {

@@ -1,0 +1,183 @@
+paths:
+# @ag-order: 222
+  /v1/cropcycle/sops/{ref}/info:
+    post:
+      summary: Sửa thông tin chung của SOP còn nháp (AH-308) — Đại diện HTX chỉ SOP của mình (khác → 403 cropcycle.sop_not_owner); Admin mọi SOP
+      operationId: appUpdateCropSOPInfo
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: ref, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, crop, anchor_name]
+              properties:
+                name: {type: string, maxLength: 200}
+                crop: {type: string}
+                variety_code: {type: [string, "null"]}
+                anchor_name: {type: string, maxLength: 100}
+      responses:
+        "200": {description: Đã sửa, content: {application/json: {schema: {$ref: "#/components/schemas/CropSOP"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+# @ag-order: 222
+  /v1/cropcycle/sops/{ref}/versions:
+    post:
+      summary: Tạo bản nháp phiên bản mới (AH-308) — bỏ trống stages và steps = chép phiên bản mới nhất; Đại diện HTX chỉ SOP của mình
+      operationId: appNewCropSOPVersion
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: ref, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                stages: {type: [array, "null"], items: {$ref: "#/components/schemas/CropSOPStage"}}
+                steps: {type: [array, "null"], items: {$ref: "#/components/schemas/CropSOPStepInput"}}
+                change_note: {type: string}
+      responses:
+        "201": {description: Đã tạo, content: {application/json: {schema: {$ref: "#/components/schemas/CropSOP"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+# @ag-order: 222
+  /v1/cropcycle/sops/{ref}/clone:
+    post:
+      summary: Nhân bản SOP (AH-308) — Đại diện HTX nhân bản SOP của mình hoặc SOP đang áp dụng nhìn thấy được; bản sao luôn là SOP hệ thống của người nhân bản
+      operationId: appCloneCropSOP
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: ref, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string}
+                code: {type: string, description: "Bỏ trống → tự sinh"}
+                crop: {type: string, description: "Mã loại cây; không gửi → lấy của SOP nguồn"}
+                variety_code: {type: [string, "null"], description: "Không gửi hoặc null → lấy của SOP nguồn; chuỗi rỗng → SOP chung của loại cây"}
+                anchor_name: {type: string, maxLength: 100, description: "Tên mốc gốc; không gửi → lấy của SOP nguồn"}
+                scope: {type: string, enum: [system, htx], description: "Đại diện HTX: luôn system"}
+                cooperative_ref: {type: [string, "null"], format: uuid}
+      responses:
+        "201": {description: Bản sao (nháp), content: {application/json: {schema: {$ref: "#/components/schemas/CropSOP"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+# @ag-order: 222
+  /v1/cropcycle/sops/{ref}/retire:
+    post:
+      summary: Ngừng áp dụng SOP (AH-308) — Đại diện HTX chỉ SOP của mình; vụ đã ghim phiên bản giữ nguyên
+      operationId: appRetireCropSOP
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: ref, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: {type: string, minLength: 10}
+      responses:
+        "200": {description: Đã ngừng dùng, content: {application/json: {schema: {$ref: "#/components/schemas/CropSOP"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+# @ag-order: 222
+  /v1/cropcycle/sops/{ref}/delete:
+    post:
+      summary: Xóa SOP chưa phát hành lần nào (AH-308) — Đại diện HTX chỉ SOP của mình; SOP đã phát hành chỉ ngừng áp dụng được
+      operationId: appDeleteCropSOP
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: ref, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200":
+          description: Đã xóa
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ref, deleted]
+                properties:
+                  ref: {type: string, format: uuid}
+                  deleted: {type: boolean}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+# @ag-order: 223
+  /v1/cropcycle/sop-versions/{id}/steps:
+    post:
+      summary: Thay giai đoạn và việc của bản nháp (AH-308) — Đại diện HTX chỉ SOP của mình; bản đã phát hành bất biến → 409 cropcycle.sop_state
+      operationId: appUpdateCropSOPDraft
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [stages, steps]
+              properties:
+                stages: {type: array, maxItems: 30, items: {$ref: "#/components/schemas/CropSOPStage"}}
+                steps: {type: array, maxItems: 100, items: {$ref: "#/components/schemas/CropSOPStepInput"}}
+                change_note: {type: string}
+      responses:
+        "200": {description: Đã sửa, content: {application/json: {schema: {$ref: "#/components/schemas/CropSOP"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+# @ag-order: 223
+  /v1/cropcycle/sop-versions/{id}/publish:
+    post:
+      summary: Phát hành bản nháp một bước (AH-308) — Đại diện HTX chỉ SOP của mình, không cần Admin duyệt; chặn như Admin API publishCropSOP
+      operationId: appPublishCropSOP
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+        - {name: id, in: path, required: true, schema: {type: string, format: uuid}}
+      responses:
+        "200": {description: Đã phát hành (phát pf.cropcycle.sop.published), content: {application/json: {schema: {$ref: "#/components/schemas/CropSOP"}}}}
+        "403": {$ref: "#/components/responses/Problem"}
+        "404": {$ref: "#/components/responses/Problem"}
+        "409": {$ref: "#/components/responses/Problem"}
+        "422": {$ref: "#/components/responses/Problem"}
+components:
+  schemas:
+# @ag-order: 744
+    CropSOPStepInput:
+      type: object
+      required: [seq, stage_seq, task_seq, name, activity_code, window]
+      description: "Việc khi soạn. day_offset, window_days, undated do máy chủ tính; giá trị gửi lên bị bỏ qua."
+      properties:
+        seq: {type: integer, minimum: 1, description: "Số thứ tự toàn cục 1..n, các việc xếp theo giai đoạn"}
+        stage_seq: {type: integer, minimum: 1, description: "Giai đoạn chứa việc"}
+        task_seq: {type: integer, minimum: 1, description: "Thứ tự trong giai đoạn, liên tục 1..k"}
+        name: {type: string, maxLength: 200, description: "Không trùng trong cùng giai đoạn"}
+        stage_code: {type: string}
+        activity_code: {type: string, enum: [lam_dat, gieo_sa, tuoi_nuoc, bon_phan, phun_thuoc, kiem_tra, thu_hoach, cat_tia, khac]}
+        window: {$ref: "#/components/schemas/CropSOPWindow"}
+        materials: {type: array, maxItems: 20, items: {$ref: "#/components/schemas/CropSOPMaterial"}}
+        season_summary: {type: boolean, description: "Việc tổng kết vụ; tối đa một việc trong một SOP"}
+        mandatory: {type: boolean}
+        evidence_kinds: {type: array, items: {type: string, enum: [anh_hien_truong, hoa_don_vat_tu, phieu_kiem_nghiem, ghi_chu, khac]}}
+        phi_days: {type: integer, minimum: 0, maximum: 120, description: "Thời gian cách ly sau phun thuốc"}
+        instruction: {type: string}

@@ -8786,7 +8786,7 @@ components:
         to: {type: integer, minimum: -365, maximum: 1825}
     CropSOPTemplate:
       type: object
-      required: [ref, code, name, crop, anchor_name, scope, status, latest_version]
+      required: [ref, code, name, crop, anchor_name, scope, status, latest_version, created_by]
       properties:
         ref: {type: string, format: uuid}
         code: {type: string}
@@ -8803,6 +8803,7 @@ components:
         source_template_ref: {type: [string, "null"], format: uuid}
         latest_version: {type: integer}
         published_version: {type: [integer, "null"]}
+        created_by: {type: string, format: uuid, description: "Tài khoản tạo SOP (AH-308)"}
         created_at: {type: string, format: date-time}
         updated_at: {type: string, format: date-time}
     CropSOPVersion:

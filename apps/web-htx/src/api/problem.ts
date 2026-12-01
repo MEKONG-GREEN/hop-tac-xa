@@ -454,6 +454,7 @@ export const PROBLEM_MESSAGES: Readonly<Record<string, string>> = {
   "cropcycle.sop_not_found": "Không tìm thấy quy trình SOP (hoặc chưa ban hành / là quy trình riêng của HTX khác).",
   "cropcycle.sop_name_taken": "Tên SOP này đã tồn tại, vui lòng chọn tên khác.",
   "cropcycle.sop_code_taken": "Mã SOP đã tồn tại.",
+  "cropcycle.sop_not_owner": "Chỉ người tạo SOP hoặc Admin được sửa, tạo phiên bản, ngừng áp dụng hay xóa SOP này.",
   "cropcycle.sop_step_order": "Thứ tự bước không hợp lệ, vui lòng kiểm tra lại.",
   "cropcycle.sop_harvest_step_missing": "Quy trình phải có bước thu hoạch để kế hoạch sản xuất có điểm kết thúc.",
   "cropcycle.sop_empty": "Quy trình chưa có giai đoạn hoặc việc — chưa phát hành được.",

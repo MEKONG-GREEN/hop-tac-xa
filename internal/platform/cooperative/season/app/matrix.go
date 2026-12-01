@@ -12,6 +12,7 @@ import (
 // Dòng của ma trận Mục VI BRD Kế hoạch mùa vụ v3.9 trong bảng quyền dùng chung contracts/htxroles (AH-39).
 const (
 	fnSOP        = "KHMV-FN-01"     // danh mục cây trồng, giống và SOP
+	fnSOPAuthor  = "KHMV-FN-01-SOP" // soạn, phát hành SOP vào danh mục dùng chung (AH-308, KH-04)
 	fnSeason     = "KHMV-FN-03"     // mở vụ, sửa vụ, dừng/hủy vụ
 	fnSeasonView = "KHMV-FN-03-XEM" // xem chi tiết vụ, tiến độ, kế hoạch mùa vụ
 	fnPlan       = "KHMV-FN-04"     // lập và tính lại kế hoạch mùa vụ

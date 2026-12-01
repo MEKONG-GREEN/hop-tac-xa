@@ -29,3 +29,9 @@
 | HTTP | code | Khi nào |
 |---|---|---|
 | 409 | `cropcycle.sop_not_deletable` | Xóa SOP đã phát hành (đang áp dụng hay đã ngừng), SOP Nháp đã ngừng, hoặc đã có vụ tham chiếu — chỉ ngừng áp dụng được |
+
+### pf/cooperative — Đại diện HTX soạn SOP (AH-308)
+
+| HTTP | code | Khi nào |
+|---|---|---|
+| 403 | `cropcycle.sop_not_owner` | "Chỉ người tạo SOP hoặc Admin được sửa, tạo phiên bản, ngừng áp dụng hay xóa SOP này." — Đại diện HTX (`KHMV-FN-01-SOP`) sửa thông tin, sửa nháp, phát hành, tạo phiên bản mới, ngừng áp dụng hoặc xóa SOP không do mình tạo (`created_by`); Admin và vai soạn SOP không bị chặn |
