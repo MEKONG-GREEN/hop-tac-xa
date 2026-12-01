@@ -4,11 +4,12 @@
 //	objsync backup  [-label pf] [-src-prefix ""] [-dst-prefix ""] [-spool DIR] [-metrics-file PATH]
 //	objsync restore [-manifest latest|<khóa>] [-spool DIR]
 //	objsync verify  [-manifest latest|<khóa>]
+//	objsync schedule -at HH:MM -metrics-file PATH [-utc-offset 7h] [-retry 30m] [cờ của backup]
 //
 // Kho chính: AG_S3_* hoặc AG_OBJSTORE_DIR (như ứng dụng). Kho sao lưu: AG_BACKUP_S3_* hoặc AG_BACKUP_OBJSTORE_DIR.
 // backup dùng danh tính ghi sao lưu (backup-writer); restore/verify dùng danh tính chỉ đọc kho sao lưu
 // (restore-reader). Kết quả in JSON ra stdout, không có bí mật hay dữ liệu cá nhân (chỉ khóa, kích thước, băm).
-// Mã thoát: 0 thành công, 1 lỗi, 2 kiểm phát hiện sai lệch.
+// Mã thoát: 0 thành công, 1 lỗi, 2 kiểm phát hiện sai lệch, 78 cấu hình lịch (schedule) sai.
 package main
 
 import (
@@ -46,6 +47,9 @@ func main() {
 	case errors.Is(err, errMismatch):
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(2)
+	case errors.Is(err, errConfig):
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(78)
 	case err != nil:
 		fmt.Fprintln(os.Stderr, "objsync:", err)
 		os.Exit(1)
@@ -74,7 +78,7 @@ type restoreOut struct {
 
 func run(ctx context.Context, args []string, open opener, stdout io.Writer, now func() time.Time) error {
 	if len(args) == 0 {
-		return errors.New("thiếu lệnh: backup | restore | verify")
+		return errors.New("thiếu lệnh: backup | restore | verify | schedule")
 	}
 	cmd, args := args[0], args[1:]
 	fs := flag.NewFlagSet("objsync "+cmd, flag.ContinueOnError)
@@ -96,6 +100,12 @@ func run(ctx context.Context, args []string, open opener, stdout io.Writer, now 
 			}
 		}
 		return err
+	case "schedule":
+		cfg, err := parseSchedule(fs, args)
+		if err != nil {
+			return err
+		}
+		return runSchedule(ctx, open, stdout, now, sleepCtx, cfg)
 	case "restore", "verify":
 		key := fs.String("manifest", "latest", "khóa manifest trong kho sao lưu hoặc latest")
 		spool := fs.String("spool", "", "thư mục tệp tạm")
@@ -104,7 +114,7 @@ func run(ctx context.Context, args []string, open opener, stdout io.Writer, now 
 		}
 		return restore(ctx, open, stdout, *key, *spool, cmd == "restore")
 	default:
-		return fmt.Errorf("lệnh không hợp lệ %q: backup | restore | verify", cmd)
+		return fmt.Errorf("lệnh không hợp lệ %q: backup | restore | verify | schedule", cmd)
 	}
 }
 
@@ -180,7 +190,12 @@ func writeMetrics(path string, ok bool, at time.Time) error {
 		body += fmt.Sprintf("# HELP agrigreen_objsync_last_success_timestamp_seconds Mốc lần sao lưu kho đối tượng thành công gần nhất.\n"+
 			"# TYPE agrigreen_objsync_last_success_timestamp_seconds gauge\nagrigreen_objsync_last_success_timestamp_seconds %d\n", last)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".objsync-*.prom")
+	return writeTextfile(path, body)
+}
+
+// writeTextfile ghi tệp chỉ số textfile cho node-exporter: tệp tạm cùng thư mục rồi đổi tên (exporter không đọc tệp dở).
+func writeTextfile(path, body string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".objsync-*.tmp") // không đuôi .prom: node-exporter không đọc tệp dở
 	if err != nil {
 		return err
 	}

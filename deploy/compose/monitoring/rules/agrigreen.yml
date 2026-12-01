@@ -87,3 +87,55 @@ groups:
         annotations:
           summary: "Lần objsync backup gần nhất thất bại"
           runbook: docs/runbooks/backup.md#khi-lỗi
+      # objsync chạy 01:30 hằng ngày (service objsync-scheduler): quá 26 giờ không có lần thành công, hoặc chưa từng
+      # có chỉ số (lịch không chạy) cũng báo — cron/bộ lập lịch ngừng thì không còn lần "thất bại" nào để báo.
+      - alert: SaoLuuKhoDoiTuongQuaHan
+        expr: |
+          time() - agrigreen_objsync_last_success_timestamp_seconds > 26 * 3600
+            or on() absent(agrigreen_objsync_last_success_timestamp_seconds)
+        for: 10m
+        labels: { severity: P2 }
+        annotations:
+          summary: "Không có bản sao lưu kho đối tượng thành công trong 26 giờ"
+          runbook: docs/runbooks/backup.md#khi-lỗi
+      - alert: BoLapLichKhoDoiTuongNgung
+        expr: |
+          time() - agrigreen_objsync_scheduler_heartbeat_timestamp_seconds > 300
+            or on() absent(agrigreen_objsync_scheduler_heartbeat_timestamp_seconds)
+            or agrigreen_objsync_scheduler_config_valid == 0
+        for: 5m
+        labels: { severity: P2 }
+        annotations:
+          summary: "Bộ lập lịch sao lưu kho đối tượng không chạy hoặc cấu hình lịch sai"
+          runbook: docs/runbooks/backup.md#khi-lỗi
+
+  # Thời gian giữ 30 ngày (AH-40 AC1), đọc từ `pgbackrest info` sau mỗi lần sao lưu (thay kiểm tay hằng tháng).
+  # pgBackRest (retention-full-type=time) giữ mọi full trong 30 ngày cộng full mới nhất đã quá 30 ngày, nên khi kho đã
+  # vận hành quá 30 ngày thì full cũ nhất phải cũ ít nhất 30 ngày; full cũ nhất trẻ hơn là mất bản hoặc hết hạn sớm.
+  - name: agrigreen-backup-retention
+    rules:
+      - alert: ThoiGianGiuSaoLuuThieu
+        expr: |
+          (time() - agrigreen_backup_repo_since_timestamp_seconds > 30 * 86400 + 3600)
+            and on() (time() - agrigreen_backup_oldest_full_timestamp_seconds < 30 * 86400)
+        for: 10m
+        labels: { severity: P1 }
+        annotations:
+          summary: "Kho sao lưu không còn phục hồi được đủ 30 ngày (full cũ nhất trẻ hơn 30 ngày)"
+          runbook: docs/runbooks/backup.md#thời-gian-giữ
+      # Full hằng ngày → full cũ nhất cũ tối đa ~31 ngày; quá 33 ngày là bản cũ không được dọn (cấu hình giữ sai, expire
+      # lỗi) hoặc sao lưu đã ngừng nhiều ngày — kho đầy dần.
+      - alert: KhoSaoLuuKhongDonBanCu
+        expr: time() - agrigreen_backup_oldest_full_timestamp_seconds > 33 * 86400
+        for: 10m
+        labels: { severity: P2 }
+        annotations:
+          summary: "Full cũ nhất trong kho sao lưu đã quá 33 ngày — bản cũ không được dọn"
+          runbook: docs/runbooks/backup.md#thời-gian-giữ
+      - alert: KiemThoiGianGiuSaoLuuLoi
+        expr: agrigreen_backup_info_up == 0
+        for: 1h
+        labels: { severity: P2 }
+        annotations:
+          summary: "Không đọc được pgbackrest info để kiểm thời gian giữ"
+          runbook: docs/runbooks/backup.md#thời-gian-giữ

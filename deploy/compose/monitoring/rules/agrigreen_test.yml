@@ -141,3 +141,145 @@ tests:
             exp_annotations:
               summary: "Bộ lập lịch sao lưu không chạy hoặc cấu hình lịch sai"
               runbook: docs/runbooks/backup.md#khi-lỗi
+      - alertname: SaoLuuKhoDoiTuongQuaHan
+        eval_time: 11m
+        exp_alerts:
+          - exp_labels: { severity: P2 }
+            exp_annotations:
+              summary: "Không có bản sao lưu kho đối tượng thành công trong 26 giờ"
+              runbook: docs/runbooks/backup.md#khi-lỗi
+      - alertname: BoLapLichKhoDoiTuongNgung
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels: { severity: P2 }
+            exp_annotations:
+              summary: "Bộ lập lịch sao lưu kho đối tượng không chạy hoặc cấu hình lịch sai"
+              runbook: docs/runbooks/backup.md#khi-lỗi
+
+  # Kho đối tượng (objsync-scheduler): quá 26 giờ không có lần thành công; nhịp sống dừng ở 20h.
+  - interval: 1m
+    input_series:
+      - series: agrigreen_objsync_last_success_timestamp_seconds
+        values: "3600x1800"
+      - series: agrigreen_objsync_last_run_success
+        values: "1x1800"
+      - series: agrigreen_objsync_scheduler_heartbeat_timestamp_seconds
+        values: "0+60x1200"
+      - series: agrigreen_objsync_scheduler_config_valid
+        values: "1x1800"
+    alert_rule_test:
+      - alertname: SaoLuuKhoDoiTuongQuaHan
+        eval_time: 26h
+        exp_alerts: []
+      - alertname: SaoLuuKhoDoiTuongQuaHan
+        eval_time: 27h05m
+        exp_alerts: []
+      - alertname: SaoLuuKhoDoiTuongQuaHan
+        eval_time: 27h11m
+        exp_alerts:
+          - exp_labels: { severity: P2 }
+            exp_annotations:
+              summary: "Không có bản sao lưu kho đối tượng thành công trong 26 giờ"
+              runbook: docs/runbooks/backup.md#khi-lỗi
+      - alertname: SaoLuuKhoDoiTuongThatBai
+        eval_time: 25h
+        exp_alerts: []
+      - alertname: BoLapLichKhoDoiTuongNgung
+        eval_time: 10h
+        exp_alerts: []
+      - alertname: BoLapLichKhoDoiTuongNgung
+        eval_time: 20h09m
+        exp_alerts: []
+      - alertname: BoLapLichKhoDoiTuongNgung
+        eval_time: 20h11m
+        exp_alerts:
+          - exp_labels: { severity: P2 }
+            exp_annotations:
+              summary: "Bộ lập lịch sao lưu kho đối tượng không chạy hoặc cấu hình lịch sai"
+              runbook: docs/runbooks/backup.md#khi-lỗi
+
+  # Lịch objsync cấu hình sai: bộ lập lịch chỉ ghi config_valid 0 (không có nhịp sống) rồi dừng.
+  - interval: 1m
+    input_series:
+      - series: agrigreen_objsync_scheduler_config_valid
+        values: "0x60"
+    alert_rule_test:
+      - alertname: BoLapLichKhoDoiTuongNgung
+        eval_time: 6m
+        exp_alerts:
+          - exp_labels: { severity: P2 }
+            exp_annotations:
+              summary: "Bộ lập lịch sao lưu kho đối tượng không chạy hoặc cấu hình lịch sai"
+              runbook: docs/runbooks/backup.md#khi-lỗi
+
+  # Thời gian giữ: kho bắt đầu lúc 1h. Trong 30 ngày đầu full cũ nhất trẻ là bình thường (không báo). Ở 31 ngày full
+  # cũ nhất nhảy về mốc 10 ngày (mất bản / hết hạn sớm) → chỉ còn phục hồi được 21 ngày → báo P1.
+  - interval: 5m
+    input_series:
+      - series: agrigreen_backup_repo_since_timestamp_seconds
+        values: "3600x10000"
+      - series: agrigreen_backup_oldest_full_timestamp_seconds
+        values: "3600x8927 864000x1000"
+      - series: agrigreen_backup_info_up
+        values: "1x10000"
+    alert_rule_test:
+      - alertname: ThoiGianGiuSaoLuuThieu
+        eval_time: 700h
+        exp_alerts: []
+      - alertname: ThoiGianGiuSaoLuuThieu
+        eval_time: 743h
+        exp_alerts: []
+      - alertname: ThoiGianGiuSaoLuuThieu
+        eval_time: 744h05m
+        exp_alerts: []
+      - alertname: ThoiGianGiuSaoLuuThieu
+        eval_time: 744h15m
+        exp_alerts:
+          - exp_labels: { severity: P1 }
+            exp_annotations:
+              summary: "Kho sao lưu không còn phục hồi được đủ 30 ngày (full cũ nhất trẻ hơn 30 ngày)"
+              runbook: docs/runbooks/backup.md#thời-gian-giữ
+      - alertname: KhoSaoLuuKhongDonBanCu
+        eval_time: 744h15m
+        exp_alerts: []
+      - alertname: KiemThoiGianGiuSaoLuuLoi
+        eval_time: 744h15m
+        exp_alerts: []
+
+  # Bản cũ không được dọn: full cũ nhất (1h) quá 33 ngày từ 793h → báo P2. Không đọc được pgbackrest info từ 8h25m → báo
+  # sau 1 giờ.
+  - interval: 5m
+    input_series:
+      - series: agrigreen_backup_repo_since_timestamp_seconds
+        values: "3600x10000"
+      - series: agrigreen_backup_oldest_full_timestamp_seconds
+        values: "3600x10000"
+      - series: agrigreen_backup_info_up
+        values: "1x100 0x9900"
+    alert_rule_test:
+      - alertname: KhoSaoLuuKhongDonBanCu
+        eval_time: 792h
+        exp_alerts: []
+      - alertname: KhoSaoLuuKhongDonBanCu
+        eval_time: 793h05m
+        exp_alerts: []
+      - alertname: KhoSaoLuuKhongDonBanCu
+        eval_time: 793h11m
+        exp_alerts:
+          - exp_labels: { severity: P2 }
+            exp_annotations:
+              summary: "Full cũ nhất trong kho sao lưu đã quá 33 ngày — bản cũ không được dọn"
+              runbook: docs/runbooks/backup.md#thời-gian-giữ
+      - alertname: ThoiGianGiuSaoLuuThieu
+        eval_time: 793h11m
+        exp_alerts: []
+      - alertname: KiemThoiGianGiuSaoLuuLoi
+        eval_time: 9h20m
+        exp_alerts: []
+      - alertname: KiemThoiGianGiuSaoLuuLoi
+        eval_time: 9h30m
+        exp_alerts:
+          - exp_labels: { severity: P2 }
+            exp_annotations:
+              summary: "Không đọc được pgbackrest info để kiểm thời gian giữ"
+              runbook: docs/runbooks/backup.md#thời-gian-giữ

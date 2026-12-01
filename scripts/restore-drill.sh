@@ -143,6 +143,21 @@ backup_size=$(jq -r '.[0].backup[-1].info.size' "$work/info.json")
 backup_repo_size=$(jq -r '.[0].backup[-1].info.repository.size' "$work/info.json")
 [ "$backup_type" = full ] || die "bản sao lưu gần nhất không phải full: $backup_type"
 log "sao lưu $backup_label ($backup_type) xong sau ${backup_duration}s"
+# Chỉ số thời gian giữ (retention.prom) bộ lập lịch ghi ngay sau bản thành công phải khớp `pgbackrest info`.
+retention=""
+for _ in $(seq 1 24); do
+    retention=$("${C[@]}" exec -T postgres cat /var/lib/agrigreen-metrics/retention.prom 2>/dev/null || true)
+    case "$retention" in *"agrigreen_backup_info_up 1"*) break ;; esac
+    sleep 5
+done
+retention_count=$(sed -n 's/^agrigreen_backup_full_count //p' <<<"$retention")
+retention_oldest=$(sed -n 's/^agrigreen_backup_oldest_full_timestamp_seconds //p' <<<"$retention")
+retention_since=$(sed -n 's/^agrigreen_backup_repo_since_timestamp_seconds //p' <<<"$retention")
+info_count=$(jq '[.[0].backup[] | select(.type == "full")] | length' "$work/info.json")
+info_oldest=$(jq '[.[0].backup[] | select(.type == "full") | .timestamp.stop] | min' "$work/info.json")
+[ "$retention_count" = "$info_count" ] && [ "$retention_oldest" = "$info_oldest" ] && [ "$retention_since" = "$info_oldest" ] ||
+    die "chỉ số thời gian giữ lệch pgbackrest info (full $retention_count/$info_count, cũ nhất $retention_oldest/$info_oldest, kho từ $retention_since): $retention"
+log "chỉ số thời gian giữ khớp pgbackrest info: $info_count full, cũ nhất $info_oldest"
 
 # --- 3. Ghi sau sao lưu + ép lưu trữ WAL ----------------------------------------------------------------------------
 psql_db "$db" -c "select drill.ledger_rows(5, 'after'); insert into drill.sample (id, payload) select g, md5(g::text) from generate_series($rows + 1, $rows + 1000) g;" >/dev/null
@@ -203,13 +218,14 @@ awk -v v="$rto" -v t="$rto_target" 'BEGIN { exit !(v < t) }' || { pass=false; re
 stamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 sha=$(git rev-parse --short HEAD 2>/dev/null || echo unknown)
 jq -n --arg at "$stamp" --arg sha "$sha" --arg label "$backup_label" --argjson bdur "${backup_duration:-0}" \
-    --argjson bsize "$backup_size" --argjson brepo "$backup_repo_size" --argjson tables "$tables" --argjson rows "$total_rows" \
+    --argjson bsize "$backup_size" --argjson brepo "$backup_repo_size" --argjson fulls "$info_count" --argjson tables "$tables" --argjson rows "$total_rows" \
     --argjson mismatch "$mismatch" --argjson written "$written" --argjson recovered "$recovered" \
     --argjson rpo "$rpo" --argjson rto "$rto" --argjson restore "$restore_seconds" \
     --argjson verify "$verify_ok" --argjson chains "$chains_ok" --argjson pass "$pass" \
     --arg reasons "$(IFS='; '; echo "${reasons[*]:-}")" \
     '{drill_at: $at, git_sha: $sha, targets: {rpo_seconds: 3600, rto_seconds: 7200},
-      backup: {label: $label, type: "full", scheduled: true, duration_seconds: $bdur, size_bytes: $bsize, repo_size_bytes: $brepo},
+      backup: {label: $label, type: "full", scheduled: true, duration_seconds: $bdur, size_bytes: $bsize, repo_size_bytes: $brepo,
+               retention_metrics: {full_count: $fulls, matches_info: true}},
       data: {tables: $tables, rows: $rows, fingerprint_mismatches: $mismatch, canary_written: $written, canary_recovered: $recovered},
       checks: {migrate_verify: $verify, verify_chains: $chains},
       rpo_seconds: $rpo, rto_seconds: $rto, restore_seconds: $restore, pass: $pass, failure: $reasons}' >"$out/restore-drill.json"
@@ -226,6 +242,7 @@ Kết luận: **$verdict** (ngưỡng AH-40: RPO < 1 giờ, RTO < 2 giờ). Mã 
 | RTO (sự cố → DB nhận ghi) | ${rto} giây | < 7200 giây |
 | Thời gian \`pgbackrest restore\` | ${restore_seconds} giây | — |
 | Sao lưu full theo lịch | \`$backup_label\`, ${backup_duration:-?} giây, $backup_size byte (kho $backup_repo_size byte) | hằng ngày 01:00 |
+| Chỉ số thời gian giữ (\`retention.prom\`) | $info_count full, khớp \`pgbackrest info\` | khớp |
 | Bảng / dòng đã đối chiếu | $tables / $total_rows | — |
 | Lệch dấu vân tay sau phục hồi | $mismatch | 0 |
 | Canary ghi / còn lại | $written / $recovered | > 0 |
