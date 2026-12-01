@@ -35,7 +35,8 @@ func TestAH125_SeasonPlansByHousehold(t *testing.T) {
 	f := newFixture(t)
 	f.publishedSOP("AH125 OM5451", "OM5451")
 	f.householdLand("3", true)
-	f.mod.svc.Labels = fakeLabels{labels: map[uuid.UUID]string{f.h1: "Nguyễn V*** A", f.h3: "Trần T*** B"}, fail: map[uuid.UUID]bool{f.h2: true}}
+	// Hộ 3: kho trả nhãn rỗng (không lỗi) → cũng là nhãn không có.
+	f.mod.svc.Labels = fakeLabels{labels: map[uuid.UUID]string{f.h1: "Nguyễn V*** A", f.h3: ""}, fail: map[uuid.UUID]bool{f.h2: true}}
 	c := f.memberA()
 	pathOf := func(hh uuid.UUID) string {
 		return "/v1/cooperatives/" + f.coopA.String() + "/households/" + hh.String() + "/seasons"
@@ -113,7 +114,8 @@ func TestAH125_SeasonPlansByHousehold(t *testing.T) {
 	}
 	// Hộ 3 chưa có vụ: vẫn hiện, 0 vụ.
 	h3 := hh[f.h3.String()]
-	if num(h3, "season_count") != 0 || len(list(h3, "seasons")) != 0 || !decimal.RequireFromString(h3["active_area_ha"].(string)).IsZero() {
+	if num(h3, "season_count") != 0 || len(list(h3, "seasons")) != 0 || !decimal.RequireFromString(h3["active_area_ha"].(string)).IsZero() ||
+		h3["label"] != nil || h3["label_unavailable"] != true {
 		t.Fatalf("hộ 3: %v", h3)
 	}
 
@@ -122,6 +124,13 @@ func TestAH125_SeasonPlansByHousehold(t *testing.T) {
 		t.Fatalf("chỉ hộ có vụ: %v", got)
 	}
 	expect(t, c.get(base+"?with_seasons=co"), http.StatusUnprocessableEntity, "with_seasons sai")
+	// limit theo hợp đồng 1..50: sai dạng hoặc ngoài khoảng → 422, không âm thầm đổi về 20.
+	for _, q := range []string{"0", "51", "abc", "-1"} {
+		expectCode(t, c.get(base+"?limit="+q), http.StatusUnprocessableEntity, "validation_failed", "limit="+q)
+	}
+	if got := list(c.get(base+"?limit=50").body, "items"); len(got) != 3 {
+		t.Fatalf("limit=50: %v", got)
+	}
 	// Phân trang theo hộ.
 	seen := map[string]bool{}
 	cursor := ""
@@ -161,4 +170,18 @@ func TestAH125_SeasonPlansByHousehold(t *testing.T) {
 	expect(t, f.memberNoCoop().get(base), http.StatusNotFound, "Thành viên chưa gắn HTX")
 	expect(t, f.farmer(f.h1).get(base), http.StatusForbidden, "nông dân")
 	expect(t, f.platformAdmin().get(base), http.StatusOK, "Admin")
+
+	// Hộ 2 chuyển sang HTX B khi vụ D còn mở ở HTX A: kế hoạch của HTX B hiện hộ 2 với 0 vụ và 0 ha đang canh tác của
+	// HTX B (tiêu đề khớp bảng vụ), dù sức chứa diện tích của hộ vẫn tính vụ D (AH-61).
+	if _, err := pgtest.Get(t).AdminPool(t, migrations.PF).Exec(context.Background(), `UPDATE pf_coop.household_membership SET org_ref=$1
+	  WHERE tenant_id=$2 AND household_ref=$3 AND until_date IS NULL`, f.coopB, f.tenant, f.h2); err != nil {
+		t.Fatal(err)
+	}
+	rb := f.memberB().get("/v1/cooperatives/" + f.coopB.String() + "/season-plans")
+	expect(t, rb, http.StatusOK, "kế hoạch HTX B")
+	moved := byRef(rb.body)[f.h2.String()]
+	if moved == nil || num(moved, "season_count") != 0 || len(list(moved, "seasons")) != 0 ||
+		!decimal.RequireFromString(moved["active_area_ha"].(string)).IsZero() {
+		t.Fatalf("hộ 2 sau khi chuyển HTX: %v", moved)
+	}
 }

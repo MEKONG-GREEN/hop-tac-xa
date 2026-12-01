@@ -10956,7 +10956,7 @@ export interface paths {
         };
         /**
          * Kế hoạch mùa vụ nhóm theo nông hộ (AH-125)
-         * @description Chỉ đọc (KHMV-FN-04 R) — Thành viên HTX, Đại diện HTX (chỉ xem, không có thao tác ghi), Admin; phạm vi theo HTX (KH-02), HTX khác bị từ chối (404 household_not_found). Một trang gồm các nông hộ đang tham gia HTX, sắp theo household_ref, tải dần theo hộ (mặc định 20, tối đa 50 hộ). Mỗi hộ có diện tích đất, diện tích đang canh tác và các vụ "Đang canh tác" của HTX kèm tiến độ (như checklist AH-88), sản lượng và rơm dự kiến (giá trị Thành viên nhập, không có thì hệ thống tính — AH-87), ngày thu hoạch dự kiến. Lịch việc của một vụ đọc qua GET …/seasons/{season_ref}/checklist. Nhãn hộ đã che lấy từ kho định danh; kho lỗi → label null, label_unavailable true.
+         * @description Chỉ đọc (KHMV-FN-04 R) — Thành viên HTX, Đại diện HTX (chỉ xem, không có thao tác ghi), Admin; phạm vi theo HTX (KH-02), HTX khác bị từ chối (404 household_not_found). Một trang gồm các nông hộ đang tham gia HTX, sắp theo household_ref, tải dần theo hộ (mặc định 20, tối đa 50 hộ). Mỗi hộ có diện tích đất, diện tích đang canh tác và các vụ "Đang canh tác" của HTX kèm tiến độ (như checklist AH-88), sản lượng và rơm dự kiến (giá trị Thành viên nhập, không có thì hệ thống tính — AH-87), ngày thu hoạch dự kiến. Lịch việc của một vụ đọc qua GET …/seasons/{season_ref}/checklist. Nhãn hộ đã che lấy từ kho định danh; kho lỗi hoặc nhãn rỗng → label null, label_unavailable true.
          */
         get: operations["listSeasonPlans"];
         put?: never;
@@ -26119,7 +26119,7 @@ export interface components {
             label_unavailable: boolean;
             /** @description Diện tích đất trồng trọt (ha); null khi chưa khai */
             land_area_ha: string | null;
-            /** @description Tổng diện tích vụ đang canh tác (ha) */
+            /** @description Tổng diện tích các vụ đang canh tác của HTX này trong khối (ha), bằng tổng area_ha của seasons; không gồm vụ còn mở ở HTX cũ trước khi hộ chuyển */
             active_area_ha: string;
             /** @description Số vụ đang canh tác của HTX */
             season_count: number;
@@ -52417,6 +52417,7 @@ export interface operations {
                 with_seasons?: boolean;
                 /** @description household_ref cuối của trang trước (next_cursor) */
                 cursor?: string;
+                /** @description Ngoài 1..50 hoặc không phải số nguyên → 422 (field limit) */
                 limit?: number;
             };
             header?: never;
