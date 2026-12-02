@@ -35,6 +35,16 @@
 
 - Chỉ tiếng Việt, theo [bảng thuật ngữ](thuat-ngu-hien-thi.md). Nhãn điều hướng (mục menu web, ô lối tắt ở màn hình chủ app) và tiêu đề màn tương ứng dùng đúng dạng chuẩn khi chứa thuật ngữ của bảng.
 - Không làm bố cục riêng cho máy tính bảng: thành phần dùng chung không thêm nhánh bố cục theo loại thiết bị. Các xử lý theo độ rộng đang có trên web giữ nguyên.
+- Chữ hiển thị theo [quy tắc chữ hiển thị](thuat-ngu-hien-thi.md#quy-tắc-chữ-hiển-thị) (UX-TP-01, AH-246): câu ngắn, không tiếng Anh, không viết tắt ngoài danh sách được giữ, số kèm đơn vị, nút là động từ. Test quét chữ của web và app chặn các từ cấm.
+
+## Tương thích
+
+Theo NFR#7 của BRD Thời tiết & Thu gom phụ phẩm (AH-246).
+
+- **Android 8.0 trở lên.** `minSdk = 26` trong `apps/htx-app/android/app/build.gradle.kts`.
+- **iOS 13.0 trở lên: chưa làm được trong repo.** `apps/htx-app` chỉ có dự án `android/`, không có `ios/`, nên chưa dựng và chưa kiểm được bản iOS. Khi thêm dự án iOS thì đặt mức tối thiểu iOS 13.0.
+- **Web: Chrome, Edge, Safari bản mới.** `apps/web-htx` không khai báo `browserslist` riêng (không có trong `package.json`, không có tệp `.browserslistrc`), nên dùng mặc định của Next.js: Chrome 111+, Edge 111+, Firefox 111+, Safari 16.4+ (`node_modules/next/dist/docs/03-architecture/supported-browsers.md`). Không thêm mã hỗ trợ trình duyệt cũ.
+- **Chỉ tiếng Việt.** Web đặt `<html lang="vi">`, app đặt `locale: Locale('vi')`. Không có chọn ngôn ngữ, không có bản dịch.
 
 ## Thành phần
 

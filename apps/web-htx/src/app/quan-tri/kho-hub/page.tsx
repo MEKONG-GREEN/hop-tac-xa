@@ -213,7 +213,7 @@ function FacilityDetail({ f, onChanged, onEdit }: { f: Facility; onChanged: () =
     run(
       () =>
         unwrap(adminApi.POST(op === "retire" ? "/v1/geo/facilities/{ref}/retire" : "/v1/geo/facilities/{ref}/restore", { params: { path: { ref }, header: key() }, body: { reason: reason.trim() } })),
-      op === "retire" ? "Đã ngừng dùng (ẩn khỏi bản đồ, Event Log giữ người xoá và lý do)." : "Đã khôi phục.",
+      op === "retire" ? "Đã ngừng dùng (ẩn khỏi bản đồ, Nhật ký sự kiện giữ người xóa và lý do)." : "Đã khôi phục.",
     );
   const c = detail.data?.capacity ?? f.properties.capacity;
   const history = detail.data?.capacity_history ?? [];
@@ -310,7 +310,7 @@ function FacilityDetail({ f, onChanged, onEdit }: { f: Facility; onChanged: () =
       ) : null}
       {events.length > 0 ? (
         <details>
-          <summary className="small">Event Log ({formatInt(events.length)})</summary>
+          <summary className="small">Nhật ký sự kiện ({formatInt(events.length)})</summary>
           <ul className="list-plain small">
             {[...events].reverse().map((e) => (
               <li key={e.id}>
