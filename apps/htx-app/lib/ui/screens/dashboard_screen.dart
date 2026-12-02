@@ -109,7 +109,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     Card(
                       child: ListTile(
                         leading: Icon(Icons.wifi_off, color: AgColors.amber),
-                        title: Text('Cần có mạng để tải dashboard lần đầu.'),
+                        title: Text(
+                          'Cần có mạng để tải trang Tổng quan lần đầu.',
+                        ),
                       ),
                     ),
                   ]
