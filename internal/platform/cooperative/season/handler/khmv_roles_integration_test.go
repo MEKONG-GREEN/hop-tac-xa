@@ -13,11 +13,14 @@ import (
 
 	"github.com/MEKONG-GREEN/hop-tac-xa/contracts/htxroles"
 	port "github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/port"
+	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/season/app"
 	syncport "github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/sync/port"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/authz"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/ids"
+	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/pgtest"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/tabular"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/tenant"
+	"github.com/MEKONG-GREEN/hop-tac-xa/migrations"
 )
 
 // Ma trận Mục VI BRD Kế hoạch mùa vụ (dòng KHMV-* của contracts/htxroles) trên API vụ mùa và cơ sở dữ liệu thật
@@ -206,16 +209,20 @@ func khmvCalls() []khmvCall {
 
 // Ô ma trận không có API vụ mùa trong ticket này — kiểm ở nơi khác.
 var khmvNoAPI = map[string]string{
-	"KHMV-FN-01/C": "Admin API soạn SOP (sopAuthorRoles có platform_admin) — sop_integration_test; ticket này không đổi",
-	"KHMV-FN-01/U": "Admin API soạn SOP — sop_integration_test",
-	"KHMV-FN-01/D": "Admin API soạn SOP — sop_integration_test",
-	"KHMV-FN-02/R": "thửa: plot/handler TestKHMV_FN02_MemberReadsOwnCoopPlots; nông hộ: AH-273",
-	"KHMV-FN-04/C": "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
-	"KHMV-FN-04/U": "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
-	"KHMV-FN-04/D": "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
-	"KHMV-NTF/R":   "thông báo AH-22: TestAH22_AC4_NotifyMembers, notify/handler",
-	"KHMV-FN-05/D": "chưa có API xóa nhật ký (sổ chỉ ghi thêm; sửa là bản ghi bù) — ngoài phạm vi AH-39",
-	"KHMV-FN-06/D": "chưa có API hủy khai báo sản lượng — ngoài phạm vi AH-39",
+	"KHMV-FN-01/C":     "Admin API soạn SOP (sopAuthorRoles có platform_admin) — sop_integration_test; ticket này không đổi",
+	"KHMV-FN-01/U":     "Admin API soạn SOP — sop_integration_test",
+	"KHMV-FN-01/D":     "Admin API soạn SOP — sop_integration_test",
+	"KHMV-FN-01-SOP/C": "AH-308: TestAH308_AC1_ManagerPublishesSharedSOP",
+	"KHMV-FN-01-SOP/R": "AH-308: GET ?view=authoring — TestAH308_AuthoringList; đọc SOP đã phát hành theo KHMV-FN-01",
+	"KHMV-FN-01-SOP/U": "AH-308: TestAH308_AC2_OnlyCreatorOrAdminEdits",
+	"KHMV-FN-01-SOP/D": "AH-308: TestAH308_AC2_OnlyCreatorOrAdminEdits",
+	"KHMV-FN-02/R":     "thửa: plot/handler TestKHMV_FN02_MemberReadsOwnCoopPlots; nông hộ: AH-273",
+	"KHMV-FN-04/C":     "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
+	"KHMV-FN-04/U":     "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
+	"KHMV-FN-04/D":     "kế hoạch mùa vụ chưa có API riêng; grants = KHMV-FN-03 (TestAllows_KHMV)",
+	"KHMV-NTF/R":       "thông báo AH-22: TestAH22_AC4_NotifyMembers, notify/handler",
+	"KHMV-FN-05/D":     "chưa có API xóa nhật ký (sổ chỉ ghi thêm; sửa là bản ghi bù) — ngoài phạm vi AH-39",
+	"KHMV-FN-06/D":     "chưa có API hủy khai báo sản lượng — ngoài phạm vi AH-39",
 	// Lịch thời vụ chưa có màn và API (AH-51): chỉ ghi dòng quyền vào ma trận.
 	"KHMV-FN-03-LICH/C": "AH-51", "KHMV-FN-03-LICH/R": "AH-51", "KHMV-FN-03-LICH/U": "AH-51", "KHMV-FN-03-LICH/D": "AH-51",
 }
@@ -427,26 +434,107 @@ func TestKHMV_DualRoleWritesDenied(t *testing.T) {
 	}
 }
 
-// AH-39: đồng bộ từ app cho Thành viên HTX chưa mở (app di động thuộc AH-303) — chiều xuống rỗng, chiều lên bị từ chối.
-func TestKHMV_SyncNotOpenedForMember(t *testing.T) {
+// AH-310 AC1–AC4: Thành viên HTX đồng bộ từ app — chiều xuống chỉ dữ liệu HTX mình (vụ, nhật ký, SOP hệ thống và SOP
+// riêng của HTX mình); chiều lên mở vụ, nhật ký, nhật ký hàng loạt, sản lượng được nhận; bản ghi trỏ thửa/vụ HTX khác
+// bị từ chối từng bản, kể cả khi bỏ qua RLS (kiểm trong mã); tài khoản chưa gắn HTX: rỗng và bị từ chối.
+func TestAH310_MemberSyncSeason(t *testing.T) {
 	f := newFixture(t)
-	khmvSeed(t, f)
+	d := khmvSeed(t, f)
 	ctx := f.ctxFor(f.memberA(), port.RoleHTXMember)
-	src := f.mod.SyncSource()
+	src, sink := f.mod.SyncSource(), f.mod.SyncSink()
+	pull := func(ctx context.Context, e string) map[string]bool {
+		t.Helper()
+		ch, _, err := src.Changes(ctx, authz.Scope{}, e, 0, 1000)
+		if err != nil {
+			t.Fatalf("chiều xuống %s: %v", e, err)
+		}
+		out := map[string]bool{}
+		for _, c := range ch {
+			out[c.ID.String()] = true
+		}
+		return out
+	}
+	// AC1: vụ, nhật ký của HTX A; không có của HTX B.
+	seasons := pull(ctx, port.EntitySeason)
+	if !seasons[d.s1] || !seasons[d.s6] || seasons[d.sb] {
+		t.Fatalf("vụ kéo xuống: %v", seasons)
+	}
+	logs := pull(ctx, port.EntityFarmLog)
+	if !logs[d.l1] || logs[d.lb] {
+		t.Fatalf("nhật ký kéo xuống: %v", logs)
+	}
+	sops, _, err := src.Changes(ctx, authz.Scope{}, port.EntitySOPVersion, 0, 1000)
+	if err != nil || len(sops) == 0 {
+		t.Fatalf("SOP kéo xuống: %v %v", sops, err)
+	}
+	for _, c := range sops {
+		if strings.Contains(string(c.Data), d.sopB) {
+			t.Fatalf("SOP riêng HTX B đi xuống máy Thành viên HTX A: %s", c.Data)
+		}
+	}
+
+	// AC2: đẩy lên mở vụ, nhật ký, nhật ký hàng loạt của HTX A.
+	now := f.clk.Now()
+	open := rec(port.EntitySeasonOpen, syncport.OpCreate, map[string]any{"plot_ref": f.p3.String(), "season_code": "DX", "season_year": 2026,
+		"variety_code": "OM5451", "sowing_date": f.clk.Now().Format("2006-01-02"), "gps": map[string]any{"source": "denied"}}, nil, "", now)
+	if r := sink.Accept(ctx, authz.Scope{}, open); r.Status != syncport.StatusAccepted {
+		t.Fatalf("mở vụ HTX A: %+v", r)
+	}
+	lg := rec(port.EntityFarmLog, syncport.OpCreate, map[string]any{"season_ref": d.s1, "activity_code": "kiem_tra", "gps": map[string]any{"source": "denied"}}, nil, "", now)
+	if r := sink.Accept(ctx, authz.Scope{}, lg); r.Status != syncport.StatusAccepted {
+		t.Fatalf("nhật ký HTX A: %+v", r)
+	}
+	batch := rec(port.EntityLogBatch, syncport.OpCreate, map[string]any{"plot_refs": []string{f.p1.String(), f.p4.String()}, "activity_code": "tuoi_nuoc"}, nil, "", now)
+	if r := sink.Accept(ctx, authz.Scope{}, batch); r.Status != syncport.StatusAccepted {
+		t.Fatalf("nhật ký hàng loạt lẫn thửa HTX B (dòng ngoài phạm vi bị bỏ qua): %+v", r)
+	}
+	hv := rec(port.EntityHarvest, syncport.OpCreate, map[string]any{"season_ref": d.s5, "mass_kg": "9000"}, nil, "", now)
+	if r := sink.Accept(ctx, authz.Scope{}, hv); r.Status != syncport.StatusAccepted {
+		t.Fatalf("sản lượng HTX A: %+v", r)
+	}
+	if got := pull(ctx, port.EntitySeason); !got[open.ID.String()] {
+		t.Fatalf("vụ vừa mở không về máy: %v", got)
+	}
+
+	// AC3: bản ghi trỏ thửa, vụ HTX B → từ chối, dữ liệu không đổi; kiểm cả khi bỏ qua RLS (pool quản trị).
+	countLogs := func() int {
+		var n int
+		if err := pgtest.Get(t).AdminPool(t, migrations.PF).QueryRow(context.Background(),
+			`SELECT count(*) FROM pf_coop.farm_log WHERE tenant_id=$1 AND season_ref=$2::uuid`, f.tenant, d.sb).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	before := countLogs()
+	bypass := *f.mod.svc
+	bypass.DB = pgtest.Get(t).AdminPool(t, migrations.PF)
+	for name, s := range map[string]syncport.Sink{"pool ứng dụng": sink, "pool quản trị (bỏ qua RLS)": app.SyncSink{Svc: &bypass}} {
+		for e, payload := range map[string]map[string]any{
+			port.EntitySeasonOpen: {"plot_ref": f.p4.String(), "season_code": "DX", "season_year": 2026, "variety_code": "OM5451",
+				"sowing_date": f.clk.Now().Format("2006-01-02"), "gps": map[string]any{"source": "denied"}},
+			port.EntityFarmLog: {"season_ref": d.sb, "activity_code": "kiem_tra", "gps": map[string]any{"source": "denied"}},
+			port.EntityHarvest: {"season_ref": d.sb, "mass_kg": "9000"},
+		} {
+			// Vụ HTX khác được giấu như không có (season_not_found); thửa HTX khác → out_of_scope.
+			if r := s.Accept(ctx, authz.Scope{}, rec(e, syncport.OpCreate, payload, nil, "", now)); r.Status != syncport.StatusRejected ||
+				(r.Code != "cropcycle.out_of_scope" && r.Code != "cropcycle.season_not_found") {
+				t.Fatalf("%s: %s trỏ HTX B: %+v", name, e, r)
+			}
+		}
+	}
+	if countLogs() != before {
+		t.Fatal("nhật ký HTX B bị ghi qua đồng bộ của Thành viên HTX A")
+	}
+
+	// AC4: Thành viên HTX chưa gắn HTX.
+	none := f.ctxFor(f.memberNoCoop(), port.RoleHTXMember)
 	for _, e := range src.Entities() {
-		ch, _, err := src.Changes(ctx, authz.Scope{}, e, 0, 100)
-		if err != nil || len(ch) != 0 {
-			t.Fatalf("chiều xuống %s cho Thành viên HTX: %v %v", e, ch, err)
+		if ch, _, err := src.Changes(none, authz.Scope{}, e, 0, 100); err != nil || len(ch) != 0 {
+			t.Fatalf("chưa gắn HTX, chiều xuống %s: %v %v", e, ch, err)
 		}
 	}
-	for _, e := range []string{port.EntitySeasonOpen, port.EntityFarmLog, port.EntityLogBatch, port.EntityHarvest} {
-		res := f.mod.SyncSink().Accept(ctx, authz.Scope{}, rec(e, syncport.OpCreate, map[string]any{"plot_ref": f.p3.String()}, nil, "", f.clk.Now()))
-		if res.Status != syncport.StatusRejected || res.Code != "forbidden" {
-			t.Fatalf("chiều lên %s của Thành viên HTX: %+v", e, res)
-		}
-	}
-	// Đối chứng: lối ghi qua Application API vẫn mở cho Thành viên HTX.
-	if r := f.memberA().open(f.p3, nil); r.status != http.StatusCreated {
-		t.Fatalf("Thành viên HTX mở vụ qua API: %d %s", r.status, r.raw)
+	if r := sink.Accept(none, authz.Scope{}, rec(port.EntityFarmLog, syncport.OpCreate, map[string]any{"season_ref": d.s1, "activity_code": "kiem_tra",
+		"gps": map[string]any{"source": "denied"}}, nil, "", now)); r.Status != syncport.StatusRejected {
+		t.Fatalf("chưa gắn HTX, chiều lên: %+v", r)
 	}
 }

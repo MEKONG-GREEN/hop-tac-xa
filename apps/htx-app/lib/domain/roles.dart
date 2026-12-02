@@ -62,6 +62,7 @@ enum HtxScreen {
   staff,
   households,
   seasonCalendars,
+  seasonPlan,
   plotMap,
   bulkOpen,
   householdLogs,
@@ -122,6 +123,10 @@ extension HtxModeAccess on HtxMode {
       ),
       HtxScreen.seasonCalendars =>
         this == HtxMode.member && _matrix(HtxFn.calendar, HtxAction.read),
+      // AH-125 (KH-07): Kế hoạch mùa vụ trên app chỉ cho Thành viên HTX; Đại
+      // diện HTX xem trên web.
+      HtxScreen.seasonPlan =>
+        this == HtxMode.member && _matrix(HtxFn.plan, HtxAction.read),
       HtxScreen.plotMap => _matrix(HtxFn.plotsAndArea, HtxAction.read),
       HtxScreen.bulkOpen => _matrix(HtxFn.season, HtxAction.create),
       HtxScreen.householdLogs => _matrix(HtxFn.seasonView, HtxAction.read),

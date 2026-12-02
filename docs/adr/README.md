@@ -58,6 +58,7 @@
 | 0063 | [Kênh SMS cho mã OTP đặt lại mật khẩu](0063-kenh-sms-otp-dat-lai-mat-khau.md) | Chấp nhận — AH-280; trả lời PO 15/11/2026 |
 | 0064 | [Bù FN-TK-01, FN-TK-02 trên nền FN-01, FN-07](0064-bu-fn-tk-tren-fn-07.md) | Chấp nhận — AH-222, AH-223; chủ repo chọn bù phần thiếu 23/11/2026 |
 | 0065 | [Nguồn thời tiết Open-Meteo qua module `pf/weather` (port trung lập, lưới 0,01° dùng chung trong 1 km, khóa production fail-closed)](0065-nguon-thoi-tiet-open-meteo.md) | Đề xuất — AH-224, AH-225, AH-226; production chờ duyệt lệch lưới ADR-0007 |
+| 0066 | [Tọa độ GPS ghi nhận — bảo vệ ở tầng lưu trữ, thu gọn dữ liệu trả về và nhật ký khi xem](0066-toa-do-gps-ghi-nhan-khi-luu.md) | Chấp nhận — AH-9; chủ repo duyệt 30/11/2026 |
 
 ADR 0006, 0007, 0009, 0010, 0011 được chủ sản phẩm chấp nhận ngày 30/09/2026 trong phiên làm việc. Bảng đối chiếu cam kết → mã → kiểm thử ở [trien-khai-g1.md](trien-khai-g1.md).
 

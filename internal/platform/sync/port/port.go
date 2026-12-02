@@ -53,6 +53,12 @@ type FarmerScope struct {
 	Communes     []string
 }
 
+// CoopHouseholds tra nông hộ đang là thành viên của một HTX (pf/cooperative hiện thực, gốc lắp ráp nối — R-MOD-05).
+// pf/sync dùng để giao khóa công khai của các hộ thuộc HTX cho thiết bị Thành viên HTX (AH-310). Tenant lấy từ context.
+type CoopHouseholds interface {
+	HouseholdsOfCoop(ctx context.Context, coop uuid.UUID) ([]uuid.UUID, error)
+}
+
 // FarmerSource là Source phục vụ cả thiết bị của nông dân. pf/sync CHỈ gọi FarmerChanges
 // (không bao giờ gọi Changes với phạm vi rỗng hay phạm vi suy từ xã) cho các entity trong
 // FarmerEntities khi người gọi là nông dân; entity của Source không hiện thực interface

@@ -6967,6 +6967,11 @@ export interface components {
             source_template_ref?: string | null;
             latest_version: number;
             published_version?: number | null;
+            /**
+             * Format: uuid
+             * @description Tài khoản tạo SOP (AH-308)
+             */
+            created_by: string;
             /** Format: date-time */
             created_at?: string;
             /** Format: date-time */

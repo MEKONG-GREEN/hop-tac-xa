@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/shopspring/decimal"
 
+	"github.com/MEKONG-GREEN/hop-tac-xa/contracts/htxroles"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/plot/domain"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/plot/store"
 	port "github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/port"
@@ -128,13 +129,16 @@ func (src SyncSource) Changes(ctx context.Context, scope authz.Scope, entity str
 	if limit <= 0 || limit > 1000 {
 		limit = 500
 	}
+	// AH-310 (quyết định 17/11/2026): Thành viên HTX chỉ nhận thửa đã gán HTX mình, không nhận thửa nháp chưa gán —
+	// không gán thửa, không mở vụ được trên thửa đó. Đại diện HTX giữ nguyên.
+	memberOnly := htxroles.IsMemberOnly(p.Has)
 	var rows []store.Plot
 	err := src.Svc.inTx(ctx, p.TenantID, func(tx pgx.Tx) error {
 		var e error
 		// Native manager feeds use a single SQL snapshot for current rows and
 		// ownership losses; keep ordinary/KN/selected-session paths unchanged.
 		if a.coopOnly && p.KN == nil && p.SelectedSession == nil {
-			rows, e = store.ManagerChangesAfter(ctx, tx, a.sc.All, a.sc.Units, p.OrgRef, after, limit)
+			rows, e = store.ManagerChangesAfter(ctx, tx, a.sc.All, a.sc.Units, p.OrgRef, after, limit, memberOnly)
 		} else {
 			rows, e = store.ChangesAfter(ctx, tx, a.sc.All, a.sc.Units, after, limit)
 		}
@@ -144,6 +148,12 @@ func (src SyncSource) Changes(ctx context.Context, scope authz.Scope, entity str
 		return nil, after, err
 	}
 	sees := func(r store.Plot) bool { return a.sees(r.CommuneCode, r.CooperativeRef) }
+	if memberOnly {
+		// Kiểm trong mã, không chỉ dựa vào SQL: thửa nháp hoặc HTX khác → tombstone.
+		sees = func(r store.Plot) bool {
+			return a.sees(r.CommuneCode, r.CooperativeRef) && r.CooperativeRef != uuid.Nil && r.CooperativeRef == p.OrgRef
+		}
+	}
 	var labels map[uuid.UUID]string
 	if p.KN != nil {
 		// KN v7.7: phạm vi = k.Scope (pf/sync truyền KN.Scope); thửa của phòng ban khác → tombstone.

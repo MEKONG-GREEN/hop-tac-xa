@@ -4,10 +4,11 @@
 // (giai đoạn → việc → cửa sổ thực hiện → vật tư, liều). Lưu nháp, phát hành một bước, phiên bản mới, ngừng áp dụng.
 // Mỗi thao tác ghi dùng MỘT Idempotency-Key (useIdempotentAction): bấm lại sau lỗi mạng gửi lại đúng khóa cũ.
 // Máy chủ kiểm lại mọi luật và trả lỗi theo trường (stages[i].name, steps[j].window.to, ...) — màn tô đỏ đúng ô.
+// AH-308 (KH-04): Đại diện HTX dùng lại màn này qua Application API (sopApi.ts) — soạn SOP dùng chung, chỉ sửa SOP do
+// mình tạo; không có nhập Excel, gắn giống ↔ SOP.
 import { useMemo, useState, type ReactNode } from "react";
 import { unwrap } from "@/api/client";
 import { newIdempotencyKey, withIdempotentOperation } from "@/api/idempotency";
-import { collectPages } from "@/api/pagination";
 import type { ApiProblem } from "@/api/problem";
 import type { AdminCropSOP, CatalogItem, CropActivity, CropSOPTemplate } from "@/api/types";
 import { useIdempotentAction } from "@/api/useIdempotentAction";
@@ -49,6 +50,7 @@ import { formatDateTime } from "@/lib/format";
 import { toApiProblem, useAsync } from "@/lib/useAsync";
 import { ConfirmDialog } from "./CropCatalogScreen";
 import { SopImportDialog } from "./SopImport";
+import { useSopApi } from "./sopApi";
 
 const TPL_STATUS: Record<string, { text: string; cls: string }> = {
   draft: { text: "Nháp", cls: "c-warn" },
@@ -96,12 +98,14 @@ function Editor({
   onChanged: (ref: string | null, notice?: string) => void;
   onDeleted: (notice: string) => void;
 }) {
-  const { adminApi, principal } = useAuth();
+  const sopApi = useSopApi();
   const action = useIdempotentAction();
   const crops = useCatalog("crop");
   const varieties = useCatalog("rice_variety");
   const materials = useCatalog("material");
-  const canAuthor = hasRole(principal, ROLES.sopAdmin, ROLES.platformAdmin);
+  // Tạo, nhân bản: vai soạn SOP và Đại diện HTX; sửa, phát hành, ngừng, xóa: Đại diện HTX chỉ SOP do mình tạo (AH-308).
+  const canCreate = sopApi.canCreate;
+  const canAuthor = sop ? sopApi.canEdit(sop) : canCreate;
   const latest = sop?.versions.at(-1);
   const isDraftVersion = !sop || latest?.status === "draft";
   const retired = sop?.status === "retired";
@@ -165,20 +169,18 @@ function Editor({
     void guard(async () => {
       if (!sop) {
         const res = await action.run(() =>
-          unwrap(
-            adminApi.POST("/v1/cropcycle/sops", {
-              params: { header: IDEM() },
-              body: {
-                ...(draft.code.trim() ? { code: draft.code.trim().toUpperCase() } : {}),
-                name: draft.name.trim(),
-                crop: draft.crop,
-                ...(draft.varietyCode ? { variety_code: draft.varietyCode } : {}),
-                anchor_name: draft.anchorName.trim(),
-                scope: "system",
-                stages,
-                steps,
-              },
-            }),
+          sopApi.create(
+            {
+              ...(draft.code.trim() ? { code: draft.code.trim().toUpperCase() } : {}),
+              name: draft.name.trim(),
+              crop: draft.crop,
+              ...(draft.varietyCode ? { variety_code: draft.varietyCode } : {}),
+              anchor_name: draft.anchorName.trim(),
+              scope: "system",
+              stages,
+              steps,
+            },
+            IDEM(),
           ),
         );
         onChanged(res.ref, "Đã lưu nháp. SOP chưa dùng cho vụ cho tới khi phát hành.");
@@ -187,17 +189,10 @@ function Editor({
       const run = action.begin();
       if (infoEditable) {
         await withIdempotentOperation(run, () =>
-          unwrap(
-            adminApi.POST("/v1/cropcycle/sops/{ref}/info", {
-              params: { path: { ref: sop.ref }, header: IDEM() },
-              body: { name: draft.name.trim(), crop: draft.crop, variety_code: draft.varietyCode || null, anchor_name: draft.anchorName.trim() },
-            }),
-          ),
+          sopApi.info(sop.ref, { name: draft.name.trim(), crop: draft.crop, variety_code: draft.varietyCode || null, anchor_name: draft.anchorName.trim() }, IDEM()),
         );
       }
-      await withIdempotentOperation(run, () =>
-        unwrap(adminApi.POST("/v1/cropcycle/sop-versions/{id}/steps", { params: { path: { id: latest!.id }, header: IDEM() }, body: { stages, steps } })),
-      );
+      await withIdempotentOperation(run, () => sopApi.steps(latest!.id, { stages, steps }, IDEM()));
       run.complete();
       setSaved(JSON.stringify(draft));
       onChanged(sop.ref, "Đã lưu nháp.");
@@ -213,14 +208,14 @@ function Editor({
       return;
     }
     void guard(async () => {
-      await action.run(() => unwrap(adminApi.POST("/v1/cropcycle/sop-versions/{id}/publish", { params: { path: { id: latest!.id }, header: IDEM() } })));
+      await action.run(() => sopApi.publish(latest!.id, IDEM()));
       onChanged(sop!.ref, "Đã phát hành — SOP đang áp dụng, vụ mở mới dùng được.");
     });
   };
 
   const newVersion = () =>
     void guard(async () => {
-      await action.run(() => unwrap(adminApi.POST("/v1/cropcycle/sops/{ref}/versions", { params: { path: { ref: sop!.ref }, header: IDEM() }, body: {} })));
+      await action.run(() => sopApi.newVersion(sop!.ref, IDEM()));
       onChanged(sop!.ref, "Đã tạo bản nháp phiên bản mới.");
     });
 
@@ -405,7 +400,7 @@ function Editor({
             Tạo phiên bản mới
           </button>
         ) : null}
-        {canAuthor && sop && !retired ? (
+        {canCreate && sop && !retired ? (
           <button
             type="button"
             className="btn btn-o btn-sm"
@@ -432,7 +427,11 @@ function Editor({
             Xóa
           </button>
         ) : null}
-        {!canAuthor ? <span className="small mute">Bạn chỉ xem SOP; soạn và phát hành thuộc vai Admin.</span> : null}
+        {!canAuthor ? (
+          <span className="small mute">
+            {sopApi.mode === "manager" ? "SOP này do người khác tạo — bạn chỉ xem và nhân bản; sửa thuộc người tạo hoặc Admin." : "Bạn chỉ xem SOP; soạn và phát hành thuộc vai Admin."}
+          </span>
+        ) : null}
       </div>
       {sop ? (
         <section className="card sec" aria-label="Lịch sử phiên bản">
@@ -489,13 +488,8 @@ function Editor({
               onClick={() =>
                 void guard(async () => {
                   const res = await action.run(() =>
-                    unwrap(
-                      adminApi.POST("/v1/cropcycle/sops/{ref}/clone", {
-                        params: { path: { ref: sop.ref }, header: IDEM() },
-                        // Giống rỗng = SOP chung của loại cây (không gửi/null = lấy của SOP nguồn).
-                        body: { name: cloneName.trim(), crop: cloneCrop, variety_code: cloneVariety || "", anchor_name: cloneAnchor.trim() },
-                      }),
-                    ),
+                    // Giống rỗng = SOP chung của loại cây (không gửi/null = lấy của SOP nguồn).
+                    sopApi.clone(sop.ref, { name: cloneName.trim(), crop: cloneCrop, variety_code: cloneVariety || "", anchor_name: cloneAnchor.trim() }, IDEM()),
                   );
                   setDialog("");
                   onChanged(res.ref, "Đã nhân bản — bản sao là bản nháp.");
@@ -562,7 +556,7 @@ function Editor({
             onDeleted(msg);
           }}
           run={async () => {
-            await unwrap(adminApi.POST("/v1/cropcycle/sops/{ref}/delete", { params: { path: { ref: sop.ref }, header: IDEM() } }));
+            await sopApi.remove(sop.ref, IDEM());
             return "Đã xóa SOP nháp.";
           }}
         >
@@ -577,7 +571,7 @@ function Editor({
           danger
           onClose={() => setDialog("")}
           run={async (reason, k) => {
-            await unwrap(adminApi.POST("/v1/cropcycle/sops/{ref}/retire", { params: { path: { ref: sop.ref }, header: { "Idempotency-Key": k } }, body: { reason } }));
+            await sopApi.retire(sop.ref, reason, { "Idempotency-Key": k });
             setDialog("");
             onChanged(sop.ref, "Đã ngừng áp dụng.");
           }}
@@ -888,8 +882,8 @@ function EditorLoader({
   onChanged: (ref: string | null, notice?: string) => void;
   onDeleted: (notice: string) => void;
 }) {
-  const { adminApi } = useAuth();
-  const sop = useAsync(() => unwrap(adminApi.GET("/v1/cropcycle/sops/{ref}", { params: { path: { ref: refId } } })), [adminApi, refId, version]);
+  const sopApi = useSopApi();
+  const sop = useAsync(() => sopApi.get(refId), [sopApi, refId, version]);
   if (sop.error) return <ProblemAlert problem={sop.error} onRetry={sop.reload} />;
   if (!sop.data) return <Loading />;
   // key theo phiên bản + cập nhật: nạp lại bản nháp sau mỗi lần lưu/phát hành.
@@ -898,17 +892,18 @@ function EditorLoader({
 }
 
 export function SopScreen(): ReactNode {
-  const { adminApi, principal } = useAuth();
+  const sopApi = useSopApi();
   const [view, setView] = useState<{ kind: "library" } | { kind: "edit"; ref: string | null }>({ kind: "library" });
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [cropFilter, setCropFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [importOpen, setImportOpen] = useState(false);
-  const list = useAsync(() => collectPages((cursor) => unwrap(adminApi.GET("/v1/cropcycle/sops", { params: { query: { cursor, limit: 200 } } })), 500), [adminApi, version]);
+  const list = useAsync(() => sopApi.list(), [sopApi, version]);
   const cropNames = useCatalogNames("crop");
   const varietyNames = useCatalogNames("rice_variety");
-  const canAuthor = hasRole(principal, ROLES.sopAdmin, ROLES.platformAdmin);
+  const canAuthor = sopApi.canCreate;
+  const manager = sopApi.mode === "manager";
   const templates = (list.data ?? []).filter((t) => (!cropFilter || t.crop === cropFilter) && (!statusFilter || t.status === statusFilter));
   const crops = useMemo(() => [...new Set((list.data ?? []).map((t) => t.crop))], [list.data]);
 
@@ -932,10 +927,12 @@ export function SopScreen(): ReactNode {
         actions={
           canAuthor && view.kind === "library" ? (
             <>
-              <button type="button" className="btn btn-o btn-sm" onClick={() => setImportOpen(true)}>
-                <Icon name="upload" size={15} />
-                Nhập từ Excel
-              </button>
+              {sopApi.canAdminTools ? (
+                <button type="button" className="btn btn-o btn-sm" onClick={() => setImportOpen(true)}>
+                  <Icon name="upload" size={15} />
+                  Nhập từ Excel
+                </button>
+              ) : null}
               <button type="button" className="btn btn-p btn-sm" onClick={() => { setNotice(null); setView({ kind: "edit", ref: null }); }}>
                 <Icon name="sop" size={15} />
                 Soạn SOP
@@ -944,7 +941,7 @@ export function SopScreen(): ReactNode {
           ) : null
         }
       />
-      {importOpen ? (
+      {importOpen && sopApi.canAdminTools ? (
         <SopImportDialog
           onClose={() => setImportOpen(false)}
           onImported={(ref) => {
@@ -953,7 +950,11 @@ export function SopScreen(): ReactNode {
           }}
         />
       ) : null}
-      <MfaNotice />
+      {manager ? (
+        <p className="small mute">SOP bạn phát hành vào danh mục dùng chung — mọi HTX chọn được khi mở vụ. Bạn chỉ sửa, ngừng áp dụng hoặc xóa SOP do mình tạo.</p>
+      ) : (
+        <MfaNotice />
+      )}
       {notice ? <p role="status">{notice}</p> : null}
       {view.kind === "edit" ? (
         view.ref ? (
@@ -1023,7 +1024,7 @@ export function SopScreen(): ReactNode {
             </div>
             {!list.loading && templates.length === 0 ? <Empty>Chưa có quy trình.</Empty> : null}
           </section>
-          <Bindings templates={list.data ?? []} version={version} />
+          {manager ? null : <Bindings templates={list.data ?? []} version={version} />}
         </>
       )}
     </>

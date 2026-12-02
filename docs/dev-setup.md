@@ -45,7 +45,8 @@ Ghi chú:
 - **CORS:** `AG_CORS_ORIGINS` mặc định `http://localhost:3000,http://127.0.0.1:3000`. So khớp chính xác; không chấp nhận `*`.
 - Xem trace và metric: `docker compose -f deploy/compose/docker-compose.yml logs -f otel-collector`.
 - Dọn toàn bộ, kể cả dữ liệu: `docker compose -f deploy/compose/docker-compose.yml down -v`.
-- **Sao lưu và diễn tập phục hồi:** tệp chồng `deploy/compose/docker-compose.backup.yml` (pgBackRest + WAL, kho S3 thứ hai với danh tính `backup-writer`/`restore-reader`, profile `backup`/`restore`). Xem [runbooks/backup.md](runbooks/backup.md) và [runbooks/restore-drill.md](runbooks/restore-drill.md).
+- **Sao lưu và diễn tập phục hồi:** tệp chồng `deploy/compose/docker-compose.backup.yml` (pgBackRest + WAL, kho S3 thứ hai với danh tính `backup-writer`/`restore-reader`, profile `backup`/`restore`). Bộ lập lịch trong container `postgres` chạy full hằng ngày 01:00 (`AG_BACKUP_SCHEDULE_AT`). Xem [runbooks/backup.md](runbooks/backup.md) và [runbooks/restore-drill.md](runbooks/restore-drill.md).
+- **Giám sát:** tệp chồng `deploy/compose/docker-compose.monitoring.yml` (profile `monitoring`: Prometheus, blackbox-exporter, Alertmanager, node-exporter textfile). Xem [runbooks/monitoring.md](runbooks/monitoring.md).
 
 > Windows không có Docker không thể chứng minh stack chạy. CI hiện chưa có job chạy stack Compose; chỉ ghi nhận stack chạy được sau khi `docker compose … up -d --build --wait` PASS trên Linux. Không dùng `config --quiet` để thay bằng chứng `up --wait`.
 

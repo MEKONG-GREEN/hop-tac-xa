@@ -120,17 +120,22 @@ type TemplateFilter struct {
 	Status         string
 	CooperativeRef uuid.UUID // khác Nil: mẫu hệ thống + mẫu riêng của HTX này
 	OnlyVisibleTo  bool      // true: áp CooperativeRef như trên; false: mọi mẫu
-	After          uuid.UUID
-	Limit          int
+	// Owner khác Nil (màn soạn SOP của Đại diện HTX, AH-308): mẫu do Owner tạo luôn có (mọi trạng thái); mẫu của người
+	// khác chỉ khi đang áp dụng (status = published) và thỏa OnlyVisibleTo. Status vẫn lọc cả hai nhóm.
+	Owner uuid.UUID
+	After uuid.UUID
+	Limit int
 }
 
 // ListTemplates liệt kê mẫu theo ref (cursor).
 func ListTemplates(ctx context.Context, tx pgx.Tx, f TemplateFilter) ([]Template, error) {
 	rows, err := tx.Query(ctx, "SELECT "+templateCols+` FROM pf_coop.sop_template
 	  WHERE deleted_at IS NULL AND ($1::text = '' OR status = $1::text)
-	    AND (NOT $2::boolean OR scope = 'system' OR cooperative_ref = $3::uuid)
+	    AND ((NOT $2::boolean OR scope = 'system' OR cooperative_ref = $3::uuid)
+	         AND ($6::uuid = '00000000-0000-0000-0000-000000000000'::uuid OR status = 'published')
+	         OR ($6::uuid <> '00000000-0000-0000-0000-000000000000'::uuid AND created_by = $6::uuid))
 	    AND ref > $4::uuid
-	  ORDER BY ref LIMIT $5::int`, f.Status, f.OnlyVisibleTo, f.CooperativeRef, f.After, f.Limit)
+	  ORDER BY ref LIMIT $5::int`, f.Status, f.OnlyVisibleTo, f.CooperativeRef, f.After, f.Limit, f.Owner)
 	if err != nil {
 		return nil, err
 	}

@@ -423,7 +423,8 @@ func TestSOPPublishBlocked_AH8_AC5(t *testing.T) {
 	expect(t, f.sopAdmin.adminPost(versionsPath+ver+"/publish", nil), http.StatusOK, "thu hoạch theo giai đoạn")
 }
 
-// AH-8 AC6: Thành viên HTX chỉ xem SOP đã phát hành; chỉ vai Admin soạn và phát hành.
+// AH-8 AC6: Thành viên HTX chỉ xem SOP đã phát hành; chỉ vai Admin soạn và phát hành. Từ AH-308 Đại diện HTX soạn
+// được SOP của mình (TestAH308_*) nhưng vẫn không sửa SOP do Admin soạn và không gắn giống.
 func TestSOPRoles_AH8_AC6(t *testing.T) {
 	f := newFixture(t)
 	tmpl, ver := f.createDraft("SOP quyền nháp", nil)
@@ -439,8 +440,15 @@ func TestSOPRoles_AH8_AC6(t *testing.T) {
 		"/v1/cropcycle/variety-bindings":    map[string]any{"variety_code": "OM5451", "template_ref": pubTmpl},
 	}
 	for path, body := range writes {
-		expectCode(t, f.managerA().adminPost(path, body), http.StatusForbidden, "forbidden", "coop_manager ghi "+path)
 		expectCode(t, f.officerA().adminPost(path, body), http.StatusForbidden, "forbidden", "kn_officer ghi "+path)
+		expectCode(t, f.memberA().adminPost(path, body), http.StatusForbidden, "forbidden", "htx_member ghi "+path)
+		switch path {
+		case sopsPath, sopsPath + "/" + tmpl + "/clone": // AH-308: Đại diện HTX tạo, nhân bản SOP của mình
+		case "/v1/cropcycle/variety-bindings":
+			expectCode(t, f.managerA().adminPost(path, body), http.StatusForbidden, "forbidden", "coop_manager gắn giống")
+		default:
+			expectCode(t, f.managerA().adminPost(path, body), http.StatusForbidden, "cropcycle.sop_not_owner", "coop_manager ghi "+path)
+		}
 	}
 	expectCode(t, f.approver.adminPost(versionsPath+ver+"/publish", nil), http.StatusForbidden, "forbidden", "param_approver phát hành")
 	expectCode(t, f.approver.adminPost(sopsPath, sopBody("SOP do approver tạo", nil)), http.StatusForbidden, "forbidden", "param_approver soạn")
@@ -766,7 +774,8 @@ func TestSOPDelete_AH21_Q46(t *testing.T) {
 	}
 }
 
-// AH-21 AC4: Thành viên HTX và Đại diện HTX gọi mọi API ghi SOP đều bị từ chối; dữ liệu không đổi.
+// AH-21 AC4: Thành viên HTX và Đại diện HTX gọi mọi API ghi SOP đều bị từ chối; dữ liệu không đổi. Từ AH-308 Đại diện
+// HTX tạo được SOP của mình nên ở đây chỉ kiểm thao tác trên SOP do Admin soạn: 403 cropcycle.sop_not_owner.
 func TestSOPWriteRoles_AH21_AC4(t *testing.T) {
 	f := newFixture(t)
 	draft, draftVer := f.createDraft("SOP quyền AH-21 nháp", nil)
@@ -781,11 +790,18 @@ func TestSOPWriteRoles_AH21_AC4(t *testing.T) {
 		versionsPath + draftVer + "/publish": nil,
 		sopsPath + "/" + draft + "/delete":   nil,
 	}
-	callers := map[string]caller{"Thành viên HTX": f.farmer(f.h1), "Đại diện HTX": f.managerA()}
+	callers := map[string]caller{"nông dân": f.farmer(f.h1), "Thành viên HTX": f.memberA()}
 	for who, c := range callers {
 		for path, body := range writes {
 			expectCode(t, c.adminPost(path, body), http.StatusForbidden, "forbidden", who+" ghi "+path)
 		}
+	}
+	for path, body := range writes {
+		if path == sopsPath || path == sopsPath+"/"+pub+"/clone" {
+			continue // AH-308: Đại diện HTX tạo, nhân bản SOP của mình
+		}
+		expectCode(t, f.managerA().adminPost(path, body), http.StatusForbidden, "cropcycle.sop_not_owner", "Đại diện HTX ghi "+path)
+		expectCode(t, f.managerA().post(path, body), http.StatusForbidden, "cropcycle.sop_not_owner", "Đại diện HTX ghi (App API) "+path)
 	}
 	// Vai chỉ xem (param_approver) cũng không nhân bản, không xóa.
 	expectCode(t, f.approver.adminPost(sopsPath+"/"+pub+"/clone", map[string]any{"name": "Bản sao của approver"}), http.StatusForbidden, "forbidden", "param_approver nhân bản")

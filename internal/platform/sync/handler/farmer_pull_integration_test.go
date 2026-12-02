@@ -243,3 +243,90 @@ func TestFarmerPullWithoutAccountsIsClosed(t *testing.T) {
 		t.Fatalf("chưa nối pf/accounts: %d %v", r.status, count(pg))
 	}
 }
+
+// fakeCoopHouseholds là danh sách nông hộ của từng HTX (pf/cooperative); calls đếm số lần tra.
+type fakeCoopHouseholds struct {
+	mu    sync.Mutex
+	by    map[uuid.UUID][]uuid.UUID
+	calls atomic.Int64
+}
+
+func (c *fakeCoopHouseholds) HouseholdsOfCoop(_ context.Context, coop uuid.UUID) ([]uuid.UUID, error) {
+	c.calls.Add(1)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return slices.Clone(c.by[coop]), nil
+}
+
+// AH-310 AC7: thiết bị Thành viên HTX nhận khóa công khai của các nông hộ thuộc HTX mình, không nhận khóa của hộ HTX
+// khác cùng xã (không theo địa bàn, không cần vault_pubkey_sync). Danh sách hộ không đổi và lượt trước đã xong →
+// không giao lại; thêm hộ → lượt mới; tải dần theo limit.
+func TestAH310_MemberPubKeysByCoopHouseholds(t *testing.T) {
+	coops := &fakeCoopHouseholds{by: map[uuid.UUID][]uuid.UUID{}}
+	f := newFixture(t)
+	f.mod.UseCoopHouseholds(coops)
+	reg := f.as(f.tenant, uuid.Nil, client.RoleRegistrar)
+	mk := func(phone string) uuid.UUID {
+		c, err := f.vault.Create(reg.ctx(), client.PurposeRegistryAdmin, client.Identity{Kind: client.SubjectHousehold, FullName: "Hộ " + phone, Phone: phone, AreaCode: unitA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Ref
+	}
+	hh1, hh2, hh3, hh4 := mk("0901234571"), mk("0901234572"), mk("0901234573"), mk("0901234574")
+	coopA, coopB := ids.New(), ids.New()
+	coops.by[coopA] = []uuid.UUID{hh1, hh3}
+	coops.by[coopB] = []uuid.UUID{hh2}
+	f.scope.set(coopA, authz.Scope{Units: []string{unitA}})
+
+	member := f.as(f.tenant, coopA, "htx_member")
+	member.register()
+	pg, r := member.pull("", 100)
+	if r.status != http.StatusOK {
+		t.Fatalf("pull Thành viên HTX: %d %s", r.status, r.raw)
+	}
+	want := []string{hh1.String(), hh3.String()}
+	slices.Sort(want)
+	if refs := pubkeyRefs(t, pg); !slices.Equal(refs, want) {
+		t.Fatalf("khóa chỉ của hộ HTX mình: %v, muốn %v", refs, want)
+	}
+	// Lượt đã xong, danh sách hộ không đổi → không giao lại khóa.
+	pg2, _ := member.pull(pg.NextCursor, 100)
+	if refs := pubkeyRefs(t, pg2); len(refs) != 0 {
+		t.Fatalf("pull lặp giao lại khóa: %v", refs)
+	}
+	// Thêm hộ vào HTX → lượt khóa mới đủ ba hộ (kèm bản ghi kết thúc lượt).
+	coops.mu.Lock()
+	coops.by[coopA] = append(coops.by[coopA], hh4)
+	coops.mu.Unlock()
+	pg3, _ := member.pull(pg2.NextCursor, 100)
+	if refs := pubkeyRefs(t, pg3); len(refs) != 3 || slices.Contains(refs, hh2.String()) {
+		t.Fatalf("sau khi thêm hộ: %v", refs)
+	}
+	// Tải dần: limit 1 vẫn đủ khóa của HTX qua nhiều lượt.
+	fresh := f.as(f.tenant, coopA, "htx_member")
+	fresh.register()
+	seen := map[string]bool{}
+	cursor := ""
+	for i := 0; i < 20; i++ {
+		p, r := fresh.pull(cursor, 1)
+		if r.status != http.StatusOK {
+			t.Fatalf("pull limit 1: %d %s", r.status, r.raw)
+		}
+		for _, ref := range pubkeyRefs(t, p) {
+			seen[ref] = true
+		}
+		cursor = p.NextCursor
+		if !p.HasMore {
+			break
+		}
+	}
+	if len(seen) != 3 || seen[hh2.String()] {
+		t.Fatalf("tải dần khóa HTX: %v", seen)
+	}
+	// Thành viên HTX chưa gắn HTX: không đăng ký được thiết bị (Nút bắt buộc), không kéo được gì (AH-310 AC4).
+	nobody := f.as(f.tenant, uuid.Nil, "htx_member")
+	if r := nobody.post("/v1/devices", map[string]any{"device_id": ids.New().String(), "platform": "android", "app_version": "1.0.0+12"}); r.status != http.StatusForbidden || r.body["code"] != "node_scope_required" {
+		t.Fatalf("chưa gắn HTX đăng ký thiết bị: %d %s", r.status, r.raw)
+	}
+}

@@ -114,6 +114,7 @@ void main() {
       HtxMode.member: {
         ...common,
         HtxScreen.seasonCalendars,
+        HtxScreen.seasonPlan,
         HtxScreen.households,
         HtxScreen.cooperativeInfo,
         HtxScreen.plotMap,

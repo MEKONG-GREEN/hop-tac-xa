@@ -73,7 +73,7 @@ export function SecretOnceDialog({ secret, onConfirm }: { secret: SecretOnce; on
           />
         </div>
         <dl className="kv small" style={{ marginTop: 8 }}>
-          <dt>Tiền tố (an toàn để ghi log)</dt>
+          <dt>Tiền tố (an toàn để ghi vào nhật ký)</dt>
           <dd>
             <code>{secret.keyPrefix}</code>
           </dd>

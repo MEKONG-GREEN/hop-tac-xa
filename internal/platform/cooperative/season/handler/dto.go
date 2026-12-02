@@ -64,6 +64,7 @@ type templateDTO struct {
 	SourceTemplateRef *string `json:"source_template_ref"`
 	LatestVersion     int     `json:"latest_version"`
 	PublishedVersion  *int    `json:"published_version"`
+	CreatedBy         string  `json:"created_by"` // tài khoản tạo SOP — Đại diện HTX chỉ sửa SOP của mình (AH-308)
 	CreatedAt         string  `json:"created_at"`
 	UpdatedAt         string  `json:"updated_at"`
 }
@@ -73,7 +74,7 @@ func templateOut(t store.Template) templateDTO {
 		Scope: t.Scope, CooperativeRef: ref(t.CooperativeRef),
 		Standard: strOrNil(t.Standard), Description: strOrNil(t.Description), Status: t.Status, StatusReason: strOrNil(t.StatusReason),
 		SourceTemplateRef: ref(t.SourceTemplateRef), LatestVersion: t.LatestVersion, PublishedVersion: t.PublishedVersion,
-		CreatedAt: ts(t.CreatedAt), UpdatedAt: ts(t.UpdatedAt)}
+		CreatedBy: t.CreatedBy.String(), CreatedAt: ts(t.CreatedAt), UpdatedAt: ts(t.UpdatedAt)}
 }
 
 type versionDTO struct {
@@ -280,6 +281,12 @@ type gpsDTO struct {
 
 func gpsOut(g domain.GPS) gpsDTO {
 	return gpsDTO{Lon: dec(g.Lon, 7), Lat: dec(g.Lat, 7), AccuracyM: dec(g.AccuracyM, 2), Source: g.Source}
+}
+
+// gpsSummary: AH-9 (NĐ 13/2023) — phản hồi vụ theo hộ và bản ghi việc không trả kinh độ/vĩ độ; tọa độ chỉ qua
+// GET …/seasons/{s}/locations có ghi nhật ký truy cập.
+func gpsSummary(g domain.GPS) gpsDTO {
+	return gpsDTO{AccuracyM: dec(g.AccuracyM, 2), Source: g.Source}
 }
 
 type inputDTO struct {

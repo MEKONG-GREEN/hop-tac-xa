@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/MEKONG-GREEN/hop-tac-xa/contracts/htxroles"
 	accport "github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/accounts/port"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/sync/domain"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/sync/port"
@@ -319,6 +320,9 @@ func (p pubkeyPager) fetch(ctx context.Context, v view, cur *domain.Cursor, limi
 		keys []client.PubKey
 		err  error
 	)
+	if pr, ok := authz.FromContext(ctx); ok && v.farmer == nil && htxroles.IsMemberOnly(pr.Has) {
+		return p.coopKeys(ctx, pr, cur, limit, now)
+	}
 	switch {
 	case v.farmer != nil:
 		// Nông dân: CHỈ khóa của các nông hộ liên kết (HTX US-LOG-01, R-40 — máy mã hóa ảnh
@@ -366,6 +370,74 @@ func (p pubkeyPager) fetch(ctx context.Context, v view, cur *domain.Cursor, limi
 		pk.After = k.Ref.String()
 	}
 	if len(out) == limit {
+		return out, false, nil
+	}
+	out = append(out, port.Change{Entity: port.EntityPubKey, ID: uuid.Nil, Version: pk.Ver, Op: port.OpTombstone})
+	pk.Done = true
+	return out, true, nil
+}
+
+// coopKeys giao khóa công khai của các nông hộ thuộc HTX cho thiết bị Thành viên HTX (AH-310): CHỈ hộ của HTX gắn với
+// org_ref (không theo địa bàn), qua HouseholdPubKeys của kho (kho tự kiểm từng hộ thuộc HTX người gọi). Dấu vân tay
+// của lượt là danh sách hộ (khóa của một hộ không đổi trong đời hộ): danh sách không đổi và lượt trước đã xong → không
+// gọi kho. Mỗi lần chỉ đọc khóa của các hộ sắp giao (≤ limit), không tải lại cả HTX.
+func (p pubkeyPager) coopKeys(ctx context.Context, pr authz.Principal, cur *domain.Cursor, limit int, now time.Time) ([]port.Change, bool, error) {
+	if p.svc.CoopHouseholds == nil || pr.OrgRef == uuid.Nil {
+		return nil, true, nil
+	}
+	refs, err := p.svc.CoopHouseholds.HouseholdsOfCoop(ctx, pr.OrgRef)
+	if err != nil {
+		return nil, false, ErrDependency.WithDetail("không tra được nông hộ của HTX").WithCause(err)
+	}
+	slices.SortFunc(refs, func(a, b uuid.UUID) int { return strings.Compare(a.String(), b.String()) })
+	refs = slices.Compact(refs)
+	h := sha256.New()
+	for _, r := range refs {
+		h.Write(r[:])
+	}
+	fp := "coop:" + hex.EncodeToString(h.Sum(nil)[:12])
+	pk := cur.PK
+	if pk == nil || pk.FP != fp {
+		ver := now.UnixMilli()
+		if pk != nil && ver <= pk.Ver {
+			ver = pk.Ver + 1
+		}
+		pk = &domain.PubKeyCursor{FP: fp, Ver: ver}
+	}
+	cur.PK = pk
+	if pk.Done {
+		return nil, true, nil
+	}
+	var out []port.Change
+	pending := make([]uuid.UUID, 0, limit)
+	for _, r := range refs {
+		if r.String() > pk.After && len(pending) < limit {
+			pending = append(pending, r)
+		}
+	}
+	keys, err := householdKeys(ctx, p.svc.Vault, pending)
+	if err != nil {
+		var pe *problem.Problem
+		if errors.As(err, &pe) && pe.Status == http.StatusForbidden {
+			return nil, true, nil // tài khoản không có quyền ghi nhật ký (KHMV-FN-05 C) — không chặn dữ liệu khác
+		}
+		return nil, false, err
+	}
+	byRef := make(map[uuid.UUID]client.PubKey, len(keys))
+	for _, k := range keys {
+		byRef[k.Ref] = k
+	}
+	for _, r := range pending {
+		if k, ok := byRef[r]; ok {
+			data, err := json.Marshal(pubkeyData{Ref: k.Ref, AreaCode: k.AreaCode, PublicKey: k.PublicKey})
+			if err != nil {
+				return nil, false, err
+			}
+			out = append(out, port.Change{Entity: port.EntityPubKey, ID: k.Ref, Version: pk.Ver, Op: port.OpUpsert, Data: data})
+		}
+		pk.After = r.String()
+	}
+	if len(pending) == limit && pk.After != refs[len(refs)-1].String() {
 		return out, false, nil
 	}
 	out = append(out, port.Change{Entity: port.EntityPubKey, ID: uuid.Nil, Version: pk.Ver, Op: port.OpTombstone})

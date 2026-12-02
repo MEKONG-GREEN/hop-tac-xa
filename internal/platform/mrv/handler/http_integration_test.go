@@ -767,3 +767,20 @@ func TestSyncSink(t *testing.T) {
 		t.Fatalf("correct thiếu lý do: %+v", res)
 	}
 }
+
+// AH-310 AC9: Thành viên HTX gửi ảnh bằng chứng MRV qua đồng bộ → bị từ chối (không có vai thu thập MRV), không ghi.
+func TestAH310_MemberMRVEvidenceRejected(t *testing.T) {
+	f := newFixture(t)
+	f.approveSeed(f.tenant)
+	ctx := authz.WithPrincipal(context.Background(), authz.Principal{ActorRef: ids.New(), TenantID: f.tenant, Roles: []string{"htx_member"}, OrgRef: f.t30001})
+	ctx = tenant.WithID(ctx, f.tenant)
+	b := awd("30001")
+	delete(b, "event_time")
+	raw, _ := json.Marshal(b)
+	device := ids.New()
+	rec := syncport.Record{ID: ids.New(), IdemKey: "dev:" + device.String() + ":1", Entity: "evidence", Op: "create",
+		EventTime: time.Now().Add(-time.Hour), DeviceID: device, Payload: raw}
+	if res := f.mod.SyncSink().Accept(ctx, authz.Scope{Units: []string{"30001"}}, rec); res.Status != "rejected" || res.Code != "forbidden" {
+		t.Fatalf("Thành viên HTX gửi minh chứng MRV: %+v", res)
+	}
+}

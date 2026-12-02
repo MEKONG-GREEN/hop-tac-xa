@@ -290,8 +290,10 @@ func (f *Fake) HouseholdPubKeys(ctx context.Context, refs []uuid.UUID) ([]client
 	if err != nil {
 		return nil, err
 	}
+	// Như kho thật: Thành viên HTX (htx_member) đọc khóa theo ref; kho thật kiểm thêm từng hộ thuộc HTX của người gọi
+	// (householdReadScope) — bản giả tin danh sách ref của pf/sync.
 	if p, ok := authz.FromContext(ctx); ok && !slices.ContainsFunc([]string{client.RoleFarmer, client.RoleRegistrar, client.RoleDisplay,
-		client.RoleEvidenceViewer, client.RolePubKeySync}, p.Has) {
+		client.RoleEvidenceViewer, client.RolePubKeySync, "htx_member"}, p.Has) {
 		return nil, problem.Forbidden
 	}
 	if len(refs) == 0 || len(refs) > client.MaxPubKeyRefs {

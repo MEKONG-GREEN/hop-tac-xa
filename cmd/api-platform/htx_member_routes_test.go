@@ -162,6 +162,17 @@ func TestFN05_BR03_HTXMemberWriteRoutesDenied(t *testing.T) {
 				t.Errorf("AC2: Đại diện HTX POST %s = %d %q %q, cần 403 cropcycle.read_only", own, status, code, detail)
 			}
 		}
+		// AH-310: Thành viên HTX đăng ký thiết bị, đẩy dữ liệu đồng bộ, tải ảnh — lớp chặn ghi cho qua. Đăng ký thiết bị
+		// tới dịch vụ (201); /v1/sync/push và /v1/files đi qua cổng đồng ý thu thập dữ liệu (AH-23) trước dịch vụ — môi
+		// trường này không cấu hình nội dung đồng ý nên cổng trả lỗi của nó, không phải 403 của lớp chặn ghi.
+		if status, code, detail := callBody(t, srv.URL, "/v1/devices", `{"device_id":"`+ids.New().String()+`","platform":"android","app_version":"1.0.0+1"}`, member); status != http.StatusCreated {
+			t.Errorf("AH-310: Thành viên HTX POST /v1/devices = %d %q %q, cần 201", status, code, detail)
+		}
+		for _, path := range []string{"/v1/sync/push", "/v1/files"} {
+			if status, code, detail := callJSON(t, srv.URL, http.MethodPost, path, member); detail == memberGuardDetail || code != consentGate {
+				t.Errorf("AH-310: Thành viên HTX POST %s = %d %q %q, cần lỗi của cổng đồng ý %q", path, status, code, detail, consentGate)
+			}
+		}
 		// Đối chứng: lớp lắp ráp không chặn Đại diện HTX và tài khoản kiêm hai vai (BR-02).
 		for _, roles := range [][]string{{partyport.RoleCoopManager}, {partyport.RoleCoopManager, htxroles.Member}} {
 			if status, _, detail := callJSON(t, srv.URL, http.MethodPost, "/v1/households/copy", token(roles...)); status == http.StatusForbidden && detail == memberGuardDetail {

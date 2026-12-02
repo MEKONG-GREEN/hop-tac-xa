@@ -10,10 +10,17 @@
 #
 # - postgres: thêm pgBackRest (image deploy/compose/backup), archive_mode=on,
 #   archive_command đẩy WAL liên tục vào kho pgBackRest (volume riêng, mã hóa AES-256).
+#   AH-40: bộ lập lịch trong container chạy full HẰNG NGÀY lúc AG_BACKUP_SCHEDULE_AT (mặc định
+#   01:00 giờ VN), giữ 30 ngày (pgbackrest.conf), ghi chỉ số sao lưu/WAL vào volume
+#   backup-metrics cho giám sát (docker-compose.monitoring.yml).
 # - backup-s3 (+ backup-s3-init): kho S3 THỨ HAI cho bản sao kho đối tượng, danh
 #   tính riêng: backup-writer (chỉ cmd/objsync backup dùng) và restore-reader
 #   (chỉ đọc — objsync restore, drill check). Credential ghi sao lưu tách khỏi
 #   credential phục hồi (mục 22).
+# - objsync-scheduler (AH-40): `objsync schedule` sao lưu kho đối tượng sang backup-s3
+#   hằng ngày lúc AG_OBJSYNC_SCHEDULE_AT (mặc định 01:30 giờ VN, sau neo 00:30) bằng
+#   danh tính backup-writer, ghi chỉ số + nhịp sống vào backup-metrics (cảnh báo
+#   SaoLuuKhoDoiTuongQuaHan, BoLapLichKhoDoiTuongNgung). Thay cho cron của máy chủ.
 # - pgbackrest-restore (profile restore): chạy một lần trên pgdata RỖNG, kho
 #   pgBackRest gắn CHỈ ĐỌC — phục hồi không có quyền ghi vào bản sao lưu.
 #
@@ -41,7 +48,9 @@ services:
       - archive_timeout=60
     environment:
       PGBACKREST_REPO1_CIPHER_PASS: ${PGBACKREST_CIPHER_PASS:?chạy scripts/gen-dev-secrets --force (thiếu PGBACKREST_CIPHER_PASS)}
-    volumes: ["pgbackrest-repo:/var/lib/pgbackrest"]
+      # Rỗng = tắt lịch (vd diễn tập tự chạy backup). Giờ VN (ICT-7).
+      AG_BACKUP_SCHEDULE_AT: ${AG_BACKUP_SCHEDULE_AT-01:00}
+    volumes: ["pgbackrest-repo:/var/lib/pgbackrest", "backup-metrics:/var/lib/agrigreen-metrics"]
     # Container chạy một lần backup-s3-init phải có service chờ nó xong, nếu không
     # `compose up --wait` coi việc nó thoát (mã 0) là lỗi.
     depends_on:
@@ -107,6 +116,48 @@ services:
         echo "backup-s3-init: xong bucket $$BUCKET"
     restart: "no"
 
+  # AH-40: lịch sao lưu kho đối tượng hằng ngày (cmd/objsync schedule). Image distroless, hệ tệp gốc chỉ đọc.
+  # Chạy bằng uid/gid 999 (người dùng postgres của image postgis/postgis) để ghi được vào volume backup-metrics do
+  # container postgres khởi tạo (thư mục 0755 của postgres); chờ postgres healthy để volume luôn do postgres tạo trước.
+  # Kho chính đọc bằng danh tính ứng dụng như Local/Dev trước đây; production dùng danh tính CHỈ ĐỌC riêng trên kho
+  # chính (docs/runbooks/backup.md). AG_OBJSYNC_SCHEDULE_AT sai dạng → thoát 78, chỉ số config_valid 0 → cảnh báo.
+  objsync-scheduler:
+    image: agrigreen/objsync:dev
+    build: { context: ../.., dockerfile: Dockerfile, args: { CMD: objsync } }
+    profiles: ["backup"]
+    user: "999:999"
+    command:
+      - schedule
+      - -at
+      - ${AG_OBJSYNC_SCHEDULE_AT:-01:30}
+      - -metrics-file
+      - /var/lib/agrigreen-metrics/objsync.prom
+      - -label
+      - pf
+      - -spool
+      - /tmp
+    environment:
+      AG_S3_ENDPOINT: seaweedfs:9000
+      AG_S3_BUCKET: ${AG_S3_BUCKET:-agrigreen}
+      AG_S3_ACCESS_KEY: agrigreen-app
+      AG_S3_SECRET_KEY: ${S3_APP_SECRET_KEY:?chạy scripts/gen-dev-secrets}
+      AG_S3_USE_TLS: "false"
+      AG_BACKUP_S3_ENDPOINT: backup-s3:9000
+      AG_BACKUP_S3_BUCKET: agrigreen-backup
+      AG_BACKUP_S3_ACCESS_KEY: backup-writer
+      AG_BACKUP_S3_SECRET_KEY: ${S3_BACKUP_WRITER_SECRET:?chạy scripts/gen-dev-secrets --force}
+      AG_BACKUP_S3_USE_TLS: "false"
+    volumes: ["backup-metrics:/var/lib/agrigreen-metrics"]
+    tmpfs: ["/tmp"]
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    depends_on:
+      postgres: { condition: service_healthy }
+      seaweedfs: { condition: service_healthy }
+      backup-s3-init: { condition: service_completed_successfully }
+    restart: unless-stopped
+
   # Một lần, trên môi trường SẠCH (pgdata rỗng, postgres CHƯA chạy):
   #   docker compose ... --profile restore run --rm pgbackrest-restore
   pgbackrest-restore:
@@ -126,6 +177,8 @@ services:
     restart: "no"
 
 volumes:
+  # Chỉ số Prometheus dạng textfile (không bí mật); node-exporter gắn chỉ đọc.
+  backup-metrics: {}
   pgbackrest-repo:
     external: true
     name: agrigreen-backup-pgbackrest

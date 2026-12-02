@@ -32,6 +32,9 @@ abstract final class HtxFn {
   /// Xem chi tiết vụ, tiến độ, kế hoạch mùa vụ.
   static const seasonView = 'KHMV-FN-03-XEM';
 
+  /// Kế hoạch mùa vụ (AH-125: xem theo nông hộ).
+  static const plan = 'KHMV-FN-04';
+
   /// Ghi nhật ký canh tác.
   static const farmLog = 'KHMV-FN-05';
 

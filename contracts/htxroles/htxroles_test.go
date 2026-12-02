@@ -10,7 +10,7 @@ import (
 )
 
 // Ma trận Mục V (FN-05, ADM-01) chép đúng bản đã chốt 17/11/2026: 3 vai, 14 dòng, ký hiệu ⊆ CRUDLPX; cùng 9 dòng
-// KHMV-* của Mục VI BRD Kế hoạch mùa vụ v3.9 (AH-39, KH-02, KH-28).
+// KHMV-* của Mục VI BRD Kế hoạch mùa vụ v3.9 (AH-39, KH-02, KH-28) và dòng KHMV-FN-01-SOP (AH-308, KH-04).
 func TestMatrix(t *testing.T) {
 	m := htxroles.Load()
 	if m.Version != 1 {
@@ -33,7 +33,7 @@ func TestMatrix(t *testing.T) {
 		"FN-07": {"CRUL", "", ""}, "FN-08": {"", "CRUL", ""}, "FN-09": {"", "CRUD", ""}, "FN-10-OTP": {"P", "P", ""},
 		"FN-10-SELF": {"U", "U", "U"}, "FN-11": {"CRU", "", ""}, "FN-12": {"R", "R", "R"}, "FN-13": {"R", "R", ""},
 		"FN-14": {"R", "", ""}, "FN-15": {"RX", "RX", "R"},
-		"KHMV-FN-01": {"CRUD", "R", "R"}, "KHMV-FN-02": {"R", "R", "R"}, "KHMV-FN-03": {"CRUD", "R", "CRUD"},
+		"KHMV-FN-01": {"CRUD", "R", "R"}, "KHMV-FN-01-SOP": {"CRUD", "CRUD", "R"}, "KHMV-FN-02": {"R", "R", "R"}, "KHMV-FN-03": {"CRUD", "R", "CRUD"},
 		"KHMV-FN-03-LICH": {"CRUD", "CRUD", "R"}, "KHMV-FN-03-XEM": {"R", "R", "R"}, "KHMV-FN-04": {"CRUD", "R", "CRUD"},
 		"KHMV-FN-05": {"CRUD", "R", "CRUD"}, "KHMV-FN-06": {"CRUD", "R", "CRUD"}, "KHMV-NTF": {"", "", "R"},
 		"TTPP-FN-TT-01": {"R", "R", "R"}, "TTPP-FN-TT-02": {"R", "R", "R"}, "TTPP-FN-TT-03": {"CRU", "", ""},
@@ -181,8 +181,24 @@ func TestAllows_KHMV(t *testing.T) {
 			t.Errorf("KHMV-FN-03-LICH/%c: Đại diện HTX lập, sửa, hủy, phát lịch thời vụ", a)
 		}
 	}
-	if htxroles.Allows(member, "KHMV-FN-03-LICH", htxroles.Create) || htxroles.Allows(rep, "KHMV-FN-01", htxroles.Create) {
-		t.Error("Thành viên HTX chỉ xem lịch thời vụ; Đại diện HTX chỉ xem danh mục SOP (KH-04 tách ticket)")
+	if htxroles.Allows(member, "KHMV-FN-03-LICH", htxroles.Create) {
+		t.Error("Thành viên HTX chỉ xem lịch thời vụ")
+	}
+	// AH-308 (KH-04): Đại diện HTX soạn, phát hành SOP vào danh mục dùng chung (dòng riêng KHMV-FN-01-SOP) nhưng vẫn
+	// chỉ xem danh mục cây trồng, giống, mùa vụ (KHMV-FN-01); Thành viên HTX chỉ xem SOP.
+	for _, a := range []htxroles.Action{htxroles.Create, htxroles.Update, htxroles.Delete} {
+		if htxroles.Allows(rep, "KHMV-FN-01", a) || htxroles.Allows(both, "KHMV-FN-01", a) {
+			t.Errorf("KHMV-FN-01/%c: Đại diện HTX chỉ xem danh mục cây trồng, giống", a)
+		}
+		if !htxroles.Allows(rep, "KHMV-FN-01-SOP", a) || !htxroles.Allows(both, "KHMV-FN-01-SOP", a) || !htxroles.Allows(admin, "KHMV-FN-01-SOP", a) {
+			t.Errorf("KHMV-FN-01-SOP/%c: Đại diện HTX và Admin soạn SOP", a)
+		}
+		if htxroles.Allows(member, "KHMV-FN-01-SOP", a) {
+			t.Errorf("KHMV-FN-01-SOP/%c: Thành viên HTX chỉ xem SOP", a)
+		}
+	}
+	if !htxroles.Allows(member, "KHMV-FN-01-SOP", htxroles.Read) {
+		t.Error("KHMV-FN-01-SOP/R: Thành viên HTX xem SOP")
 	}
 	if !htxroles.Allows(member, "KHMV-NTF", htxroles.Read) || htxroles.Allows(rep, "KHMV-NTF", htxroles.Read) || htxroles.Allows(has(htxroles.Admin), "KHMV-NTF", htxroles.Read) {
 		t.Error("KHMV-NTF: chỉ Thành viên HTX nhận thông báo của BRD Kế hoạch mùa vụ")

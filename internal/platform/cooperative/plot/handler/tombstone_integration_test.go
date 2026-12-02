@@ -515,3 +515,59 @@ func TestPlotScopeTombstoneStatementSnapshot(t *testing.T) {
 		t.Fatalf("manager feed used %d statement snapshots, want1", hook.reads)
 	}
 }
+
+// AH-310 (quyết định 17/11/2026): Thành viên HTX chỉ nhận thửa đã gán HTX mình — không nhận thửa nháp chưa gán, không
+// nhận thửa HTX khác (kể cả tombstone); thửa của HTX mình chuyển sang nháp → tombstone. Đại diện HTX vẫn nhận thửa nháp.
+// Ranh thửa đẩy lên của Thành viên HTX bị từ chối (AC9).
+func TestAH310_MemberPlotFeedOwnedOnly(t *testing.T) {
+	f := newFixture(t)
+	nat := f.national()
+	own, _ := nat.createPlot("31117", f.coopA, rect(0, 0, 100, 100))
+	draft, _ := nat.createPlot("31117", uuid.Nil, rect(400, 0, 100, 100))
+	other, _ := nat.createPlot("31117", f.coopB, rect(800, 0, 100, 100))
+	source := f.mod.SyncSource()
+	sc := authz.Scope{Units: []string{"31117"}}
+	member := syncCtx(f, f.coopA, coopport.RoleHTXMember)
+	feed := func(ctx context.Context, after int64) (map[uuid.UUID]string, int64) {
+		t.Helper()
+		ch, next, err := source.Changes(ctx, sc, "plot", after, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[uuid.UUID]string{}
+		for _, c := range ch {
+			out[c.ID] = c.Op
+		}
+		return out, next
+	}
+	got, cursor := feed(member, 0)
+	if len(got) != 1 || got[own] != "upsert" {
+		t.Fatalf("Thành viên HTX: chỉ thửa HTX mình, không thửa nháp/HTX khác: %v", got)
+	}
+	if mgr, _ := feed(syncCtx(f, f.coopA, coopport.RoleCoopManager), 0); mgr[own] != "upsert" || mgr[draft] != "upsert" || mgr[other] == "upsert" {
+		t.Fatalf("Đại diện HTX giữ nguyên (thấy thửa nháp): %v", mgr)
+	}
+	// Thửa HTX mình chuyển sang nháp → tombstone; thửa nháp không trở thành "thấy được".
+	transferPlot(t, f, own, uuid.Nil)
+	got, cursor = feed(member, cursor)
+	if len(got) != 1 || got[own] != "tombstone" {
+		t.Fatalf("thửa của mình chuyển sang nháp: %v", got)
+	}
+	// Thửa nháp gán vào HTX mình → upsert; thửa HTX khác chuyển giữa các HTX khác không đi xuống.
+	transferPlot(t, f, draft, f.coopA)
+	got, _ = feed(member, cursor)
+	if len(got) != 1 || got[draft] != "upsert" {
+		t.Fatalf("thửa nháp vừa gán HTX mình: %v", got)
+	}
+	// Chưa gắn HTX: rỗng.
+	if none, _ := feed(syncCtx(f, uuid.Nil, coopport.RoleHTXMember), 0); len(none) != 0 {
+		t.Fatalf("Thành viên chưa gắn HTX: %v", none)
+	}
+	// AC9: ranh thửa qua đồng bộ bị từ chối.
+	dev := ids.New()
+	id, pl, op, _ := boundaryRecord("create", ids.New(), "31117", uuid.Nil, rect(1200, 0, 50, 50), nil)
+	r := f.mod.SyncSink().Accept(member, sc, syncRecord(id, "dev:"+dev.String()+":1", op, pl, nil, nil, dev))
+	if r.Status != "rejected" || r.Code != "forbidden" {
+		t.Fatalf("ranh thửa của Thành viên HTX: %+v", r)
+	}
+}

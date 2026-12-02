@@ -135,6 +135,8 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/htx/lo-ruong", module: "pf/geo", label: "Lô ruộng & ranh giới", icon: "plot", roles: HTX_READ },
       // AH-39: gắn dòng ma trận KHMV — Thành viên HTX thấy (và thao tác) vụ, nhật ký, sản lượng của HTX mình.
       { href: "/htx/mua-vu", module: "pf/cropcycle", label: "Vụ canh tác", icon: "season", roles: HTX_READ, fn: "KHMV-FN-03-XEM" },
+      // AH-125: Kế hoạch mùa vụ theo nông hộ — Thành viên HTX, Đại diện HTX (chỉ xem), Admin.
+      { href: "/htx/ke-hoach-mua-vu", module: "pf/cropcycle", label: "Kế hoạch mùa vụ", icon: "season", roles: [ROLES.platformAdmin, ROLES.coopManager, ROLES.htxMember], fn: "KHMV-FN-04" },
       { href: "/htx/lich-thoi-vu", module: "pf/cooperative", label: "Lịch thời vụ", icon: "season", roles: HTX_WRITE, fn: "KHMV-FN-03-LICH" },
       { href: "/htx/nhat-ky", module: "pf/cropcycle", label: "Nhật ký canh tác", icon: "journal", roles: HTX_READ, fn: "KHMV-FN-05" },
       { href: "/htx/phe-duyet", module: "pf/cropcycle", label: "Phê duyệt nhật ký", icon: "approve", roles: HTX_WRITE },
@@ -229,8 +231,13 @@ export const NAV_GROUPS: readonly NavGroup[] = [
       { href: "/quan-tri/ket-noi-thoi-tiet", module: "pf/weather", label: "Kết nối thời tiết", icon: "param", fn: "TTPP-FN-TT-03", roles: [ROLES.platformAdmin] },
       { href: "/du-lieu-nen/danh-muc-giong", module: "pf/masterdata", label: "Danh mục giống", icon: "sprout", roles: [ROLES.platformAdmin, ROLES.masterdataAdmin] },
       { href: "/du-lieu-nen/danh-muc-mua-vu", module: "pf/masterdata", label: "Danh mục mùa vụ", icon: "season", roles: [ROLES.platformAdmin, ROLES.masterdataAdmin] },
-      // AH-8: soạn và phát hành SOP dạng checklist (Admin); vai param_approver chỉ xem.
-      { href: "/du-lieu-nen/quy-trinh-sop", module: "pf/cropcycle", label: "Quy trình SOP", icon: "sop", roles: [ROLES.platformAdmin, ROLES.sopAdmin, ROLES.paramApprover] },
+      // AH-8: soạn và phát hành SOP dạng checklist (Admin); vai param_approver chỉ xem. AH-308 (KH-04): vai được tạo SOP
+      // theo dòng KHMV-FN-01-SOP (Đại diện HTX) soạn SOP dùng chung qua Application API; Thành viên HTX chỉ xem SOP ở nơi
+      // chọn khi mở vụ nên không có mục này.
+      {
+        href: "/du-lieu-nen/quy-trinh-sop", module: "pf/cropcycle", label: "Quy trình SOP", icon: "sop",
+        roles: [ROLES.platformAdmin, ROLES.sopAdmin, ROLES.paramApprover, ...rolesWith("KHMV-FN-01-SOP", "C")],
+      },
     ],
   },
 ];

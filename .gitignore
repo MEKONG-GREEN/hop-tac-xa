@@ -37,3 +37,6 @@ deploy/compose/.vps/
 
 # Realm và cấu hình sinh cho máy demo (deploy/demo/prepare.sh)
 deploy/demo/.generated/
+
+# Biên bản diễn tập phục hồi (scripts/restore-drill.sh, AH-40) — lưu ở artifact CI, không commit.
+drill-report/

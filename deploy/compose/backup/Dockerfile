@@ -10,11 +10,14 @@ RUN apt-get update \
  && test -f /usr/share/postgresql/17/extension/pgrouting.control \
  && install -d -o postgres -g postgres -m 0700 /var/lib/postgresql/data \
  && install -d -o postgres -g postgres -m 3775 /var/run/postgresql
-RUN install -d -o postgres -g postgres -m 0750 /var/lib/pgbackrest /var/log/pgbackrest /var/spool/pgbackrest /tmp/pgbackrest
+RUN install -d -o postgres -g postgres -m 0750 /var/lib/pgbackrest /var/log/pgbackrest /var/spool/pgbackrest /tmp/pgbackrest \
+ && install -d -o postgres -g postgres -m 0755 /var/lib/agrigreen-metrics
 COPY pgbackrest.conf /etc/pgbackrest/pgbackrest.conf
 COPY --chown=postgres:postgres agrigreen-entrypoint.sh /usr/local/bin/agrigreen-entrypoint.sh
+# AH-40: lịch sao lưu full hằng ngày, chạy nền khi có AG_BACKUP_SCHEDULE_AT (xem docker-compose.backup.yml).
+COPY --chown=postgres:postgres agrigreen-backup-scheduler.sh /usr/local/bin/agrigreen-backup-scheduler.sh
 COPY --chown=postgres:postgres 00-runtime-compat.sh /docker-entrypoint-initdb.d/00-runtime-compat.sh
-RUN chmod 0755 /usr/local/bin/agrigreen-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/agrigreen-entrypoint.sh /usr/local/bin/agrigreen-backup-scheduler.sh
 # gosu chỉ phục vụ entrypoint chạy root; wrapper từ chối root, không cần helper cũ.
 USER postgres:postgres
 ENTRYPOINT ["/usr/local/bin/agrigreen-entrypoint.sh"]

@@ -3,7 +3,7 @@
 const htxRoleMatrixJson = '''
 {
   "version": 1,
-  "source": "BRD_App_HTX_QuanTriPhanQuyen_HoSoHTX_ThongKeBaoCao_v3.0 — Mục V (FN-05, ADM-01); quyết định nhóm dự án 17/11/2026 (AH-272); BRD Kế hoạch mùa vụ v3.9 Mục VI — dòng KHMV-* (AH-39, KH-02, KH-28); BRD Thời tiết & Thu gom phụ phẩm — dòng TTPP-FN-TT-* (AH-224..AH-226)",
+  "source": "BRD_App_HTX_QuanTriPhanQuyen_HoSoHTX_ThongKeBaoCao_v3.0 — Mục V (FN-05, ADM-01); quyết định nhóm dự án 17/11/2026 (AH-272); BRD Kế hoạch mùa vụ v3.9 Mục VI — dòng KHMV-* (AH-39, KH-02, KH-28), KHMV-FN-01-SOP (AH-308, KH-04); BRD Thời tiết & Thu gom phụ phẩm — dòng TTPP-FN-TT-* (AH-224..AH-226)",
   "actions": {
     "C": "tạo",
     "R": "xem",
@@ -164,6 +164,15 @@ const htxRoleMatrixJson = '''
       }
     },
     {
+      "key": "KHMV-FN-01-SOP",
+      "name": "Soạn, phát hành SOP (KH-04)",
+      "grants": {
+        "platform_admin": "CRUD",
+        "coop_manager": "CRUD",
+        "htx_member": "R"
+      }
+    },
+    {
       "key": "KHMV-FN-02",
       "name": "Xem danh sách nông hộ và diện tích đất",
       "grants": {
@@ -267,6 +276,9 @@ const htxRoleMatrixJson = '''
     "POST /v1/notifications/read-all",
     "POST /v1/notifications/:id/read",
     "POST /v1/devices/:id/push-token",
+    "POST /v1/devices",
+    "POST /v1/sync/push",
+    "POST /v1/files",
     "POST /v1/cropcycle/seasons",
     "POST /v1/cropcycle/seasons/bulk-open",
     "POST /v1/cropcycle/seasons/:ref/corrections",

@@ -9,8 +9,10 @@ Các job vận hành dùng chung cho mọi cụm (`ag_pf`, `ag_mkg`, `ag_vault`)
 | Dọn Idempotency-Key hết hạn | mỗi giờ | `cmd/worker` (leader); cụm khác: `migrate purge-idempotency` | `ag_ops_jobs` | mục dưới |
 | Tạo trước phân vùng tháng | hằng tháng, sau mỗi `migrate up` | `migrate maintain` | `ag_migrator` | [partitions.md](partitions.md) |
 | Xác minh chuỗi băm | hằng tuần, sau mỗi lần phục hồi | `migrate verify-chains` | `ag_migrator` | [verify-chains.md](verify-chains.md) |
-| Sao lưu PostgreSQL (pgBackRest) + kho đối tượng (`objsync`) | full tuần, diff ngày, WAL liên tục; objsync hằng ngày | pgBackRest, `cmd/objsync` | — | [backup.md](backup.md) |
-| Diễn tập phục hồi | CI hằng tuần; thủ công hằng quý trên môi trường sạch | `cmd/drill` | quản trị cụm, chỉ đọc | [restore-drill.md](restore-drill.md) |
+| Sao lưu PostgreSQL (pgBackRest) + kho đối tượng (`objsync`), giữ 30 ngày (AH-40) | full hằng ngày 01:00 giờ VN, WAL liên tục; objsync hằng ngày 01:30 | bộ lập lịch trong container `postgres` (`AG_BACKUP_SCHEDULE_AT`), `cmd/objsync` | — | [backup.md](backup.md) |
+| Diễn tập phục hồi, đo RPO < 1 giờ / RTO < 2 giờ, biên bản (AH-40) | CI hằng tuần + PR chạm sao lưu; thủ công hằng quý trên môi trường sạch | `scripts/restore-drill.sh` (workflow `restore-drill`) | superuser cụm diễn tập | [restore-drill.md](restore-drill.md) |
+| Giám sát sẵn sàng (uptime giờ hành chính ≥ 99,5%), cảnh báo dịch vụ ngừng và sao lưu (AH-40) | liên tục, probe 30 giây | `docker-compose.monitoring.yml` (Prometheus, blackbox, Alertmanager) | — | [monitoring.md](monitoring.md) |
+| Thông báo bảo trì trước 24 giờ (AH-40) | mỗi lần bảo trì có kế hoạch | ngoài hệ thống (email, Zalo, SMS) + silence Alertmanager | — | [bao-tri.md](bao-tri.md) |
 | Kiểm đích trong lãnh thổ (RB-7) | mỗi lần khởi động ở production | `internal/shared/residency` | — | [residency.md](residency.md) |
 | Máy demo App HTX trên một VPS, một tên miền (`demo-htx.mekonggreen.vn`) | khi dựng hoặc cập nhật | `deploy/demo/prepare.sh`, `deploy/demo/compose.sh` (`docker-compose.demo.yml` chồng lên Compose gốc) | — | [trien-khai-demo-htx.md](trien-khai-demo-htx.md) |
 | Triển khai Kubernetes trong lãnh thổ (G4): cài theo vùng, nâng cấp, lùi lại, bí mật, tách vùng, NetworkPolicy ADR-0008 | khi dựng cụm; mỗi phát hành | chart `deploy/k8s/charts/agrigreen`, `deploy/k8s/check.ps1`, OpenTofu `deploy/iac/opentofu` | theo vùng | [k8s-deploy.md](k8s-deploy.md) |

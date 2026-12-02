@@ -164,3 +164,26 @@ func MemberCounts(ctx context.Context, tx pgx.Tx, coops []uuid.UUID) (map[uuid.U
 	}
 	return out, rows.Err()
 }
+
+// ListPlanHouseholds liệt kê nông hộ đang tham gia HTX (còn hoạt động) theo household_ref (cursor) cho màn Kế hoạch mùa
+// vụ (AH-125); withOpenSeason chỉ lấy hộ có ít nhất một vụ đang canh tác của HTX này.
+func ListPlanHouseholds(ctx context.Context, tx pgx.Tx, coop, after uuid.UUID, limit int, withOpenSeason bool) ([]domain.Household, error) {
+	rows, err := tx.Query(ctx, "SELECT "+householdCols+householdFrom+`
+	    WHERE m.org_ref = $1 AND h.active AND h.household_ref > $2
+	      AND (NOT $4 OR EXISTS (SELECT 1 FROM pf_coop.season_current s WHERE s.entry_kind = 'household'
+	            AND s.cooperative_ref = $1 AND s.household_ref = h.household_ref AND s.status = 'open'))
+	    ORDER BY h.household_ref LIMIT $3`, coop, after, limit, withOpenSeason)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []domain.Household
+	for rows.Next() {
+		h, err := scanHousehold(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, h)
+	}
+	return out, rows.Err()
+}
