@@ -20,6 +20,7 @@ import (
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/dbadmin"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/ids"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/pgtest"
+	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/problem"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/tenant"
 	"github.com/MEKONG-GREEN/hop-tac-xa/migrations"
 )
@@ -214,5 +215,50 @@ func TestAH99UndatedTaskDoesNotRequireBackfillReason(t *testing.T) {
 	expect(t, r, 201, "undated old task without reason")
 	if get(r.body, "record", "details", "backfilled") != false {
 		t.Fatal("undated task falsely marked backfill")
+	}
+}
+
+// AH-310 AC7: Thành viên HTX gửi nhật ký việc kèm ảnh qua đồng bộ — ảnh (đã tải bằng POST /v1/files) được kiểm sở hữu
+// qua cổng ảnh của pf/evidence rồi gắn vào nhật ký của HTX mình; ảnh không qua kiểm thì bản ghi bị từ chối, không ghi.
+func TestAH310_MemberSyncTaskPhotoAttached(t *testing.T) {
+	f, path, event := taskFixture(t)
+	c := f.memberA()
+	season := uuid.MustParse(path[strings.LastIndex(path, "/")+1:])
+	owned := ids.New()
+	f.mod.svc.TaskImages = detailImageProbe{probe: func(context.Context) error { return nil }}
+	p := authz.Principal{TenantID: c.tid, ActorRef: c.actor, OrgRef: c.org, Roles: []string{"htx_member"}}
+	record := func(files []string) syncport.Record {
+		payload := detailedBody(event, "done", "10")
+		delete(payload, "channel")
+		payload["cooperative_ref"], payload["household_ref"], payload["season_ref"] = f.coopA, f.h1, season
+		payload["recorded_by"], payload["tenant_id"] = p.ActorRef, p.TenantID
+		payload["done_on"] = "2026-09-25"
+		payload["file_refs"] = files
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return syncport.Record{ID: ids.New(), IdemKey: key(), Entity: "household_task_record", Op: syncport.OpCreate,
+			EventTime: time.Date(2026, 9, 25, 3, 0, 0, 0, time.UTC), DeviceID: ids.New(), Payload: raw}
+	}
+	sink := seasonapp.SyncSink{Svc: f.mod.svc}
+	ctx := authz.WithPrincipal(context.Background(), p)
+	// Ảnh không thuộc người gửi → từ chối, nhật ký không đổi.
+	f.mod.svc.TaskImages = detailImageProbe{probe: func(context.Context) error {
+		return problem.Validation.WithField("file_refs", "ảnh không thuộc người gửi")
+	}}
+	if r := sink.Accept(ctx, authz.Scope{}, record([]string{ids.New().String()})); r.Status != syncport.StatusRejected {
+		t.Fatalf("ảnh không qua kiểm: %+v", r)
+	}
+	f.mod.svc.TaskImages = detailImageProbe{probe: func(context.Context) error { return nil }}
+	if r := sink.Accept(ctx, authz.Scope{}, record([]string{owned.String()})); r.Status != syncport.StatusAccepted {
+		t.Fatalf("nhật ký kèm ảnh của Thành viên HTX: %+v", r)
+	}
+	list, err := f.mod.svc.HouseholdChecklist(ctx, f.coopA, f.h1, season)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Records) != 1 || len(list.Records[0].FileRefs) != 1 || list.Records[0].FileRefs[0] != owned {
+		t.Fatalf("ảnh gắn vào nhật ký: %+v", list.Records)
 	}
 }

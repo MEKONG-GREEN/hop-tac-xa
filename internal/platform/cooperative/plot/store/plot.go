@@ -588,11 +588,14 @@ func DistanceM(ctx context.Context, tx pgx.Tx, ref uuid.UUID, lon, lat string) (
 // statement snapshot. Two Read Committed statements can otherwise see a later
 // loss cursor while missing an earlier, concurrently-created owned plot forever.
 // The small page is selected before fetching geometry; both branches retain RLS.
-func ManagerChangesAfter(ctx context.Context, tx pgx.Tx, all bool, communes []string, owner uuid.UUID, after int64, limit int) ([]Plot, error) {
+// ownedOnly (AH-310, Thành viên HTX): chỉ thửa đã gán HTX owner — không gửi thửa nháp chưa gán; thửa của owner chuyển
+// sang nháp hoặc HTX khác vẫn nhận tombstone. Đại diện HTX (ownedOnly = false) giữ nguyên: thấy cả thửa nháp.
+func ManagerChangesAfter(ctx context.Context, tx pgx.Tx, all bool, communes []string, owner uuid.UUID, after int64, limit int, ownedOnly bool) ([]Plot, error) {
 	rows, err := tx.Query(ctx, `WITH feed AS (
    SELECT p.tenant_id, p.ref, p.revision, p.sync_seq, false AS tombstone
    FROM pf_coop.plot p
    WHERE ($2::boolean OR p.commune_code = ANY($3::text[])) AND p.sync_seq > $4::bigint
+     AND (NOT $6::boolean OR p.cooperative_ref = $1::uuid)
    UNION ALL
    SELECT t.tenant_id, t.plot_ref, t.revision, t.sync_seq, true
    FROM pf_coop.plot_scope_tombstone t
@@ -602,7 +605,7 @@ func ManagerChangesAfter(ctx context.Context, tx pgx.Tx, all bool, communes []st
      AND NOT EXISTS (SELECT 1 FROM pf_coop.plot p
        WHERE p.tenant_id = t.tenant_id AND p.ref = t.plot_ref AND p.sync_seq >= t.sync_seq
          AND ($2::boolean OR p.commune_code = ANY($3::text[]))
-         AND (p.cooperative_ref = $1::uuid OR p.cooperative_ref IS NULL))
+         AND (p.cooperative_ref = $1::uuid OR (NOT $6::boolean AND p.cooperative_ref IS NULL)))
  ), page AS MATERIALIZED (
    SELECT * FROM feed ORDER BY sync_seq LIMIT $5::int
  )
@@ -618,7 +621,7 @@ func ManagerChangesAfter(ctx context.Context, tx pgx.Tx, all bool, communes []st
    'epoch'::timestamptz, 'epoch'::timestamptz, NULL::uuid, ''::text, ''::text, NULL::text,
    ''::text, ''::text, t.tenant_id, ''::text
    FROM page t WHERE t.tombstone
- ORDER BY sync_seq`, owner, all, units(communes), after, limit)
+ ORDER BY sync_seq`, owner, all, units(communes), after, limit, ownedOnly)
 	if err != nil {
 		return nil, err
 	}
