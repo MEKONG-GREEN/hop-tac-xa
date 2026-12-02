@@ -237,6 +237,11 @@ func (m *Module) Resolve() port.Resolve { return m.svc }
 
 // ---- Cổng do module tầng dưới khai (gốc lắp ráp nối, R-MOD-05) ----
 
+// SyncCoopHouseholds: nông hộ của HTX cho pf/sync giao khóa công khai tới thiết bị Thành viên HTX (AH-310).
+func (m *Module) SyncCoopHouseholds() syncport.CoopHouseholds {
+	return memberapp.SyncCoopHouseholds{Svc: m.member}
+}
+
 // CoopProfiles cho pf/party: hồ sơ HTX (tạo HTX hai bước, màn HTX, danh bạ đối tác).
 func (m *Module) CoopProfiles() partyport.CoopProfiles { return m.member }
 

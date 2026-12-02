@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,9 +48,10 @@ func (s *Service) syncAccess(ctx context.Context, scope authz.Scope) (access, bo
 	if !ok {
 		return access{}, false, problem.Unauthenticated
 	}
-	// Đồng bộ từ app cho Thành viên HTX chưa mở: app di động thuộc AH-303.
+	// AH-310: Thành viên HTX đồng bộ dữ liệu của HTX gắn với org_ref (KH-02), như Đại diện HTX; thiếu org_ref → filter
+	// FilterNone → rỗng. Quyền ghi theo ma trận KHMV (matrixAccess + canWrite) ở chiều lên.
 	if htxroles.IsMemberOnly(p.Has) {
-		return access{}, false, nil
+		return access{p: p, kind: accCoop}, true, nil
 	}
 	hasAny := false
 	for _, r := range readRoles {
@@ -214,6 +216,10 @@ func (src SyncSource) changes(ctx context.Context, a access, entity string, afte
 			}
 			for _, r := range rows {
 				last = r.SyncSeq
+				// AH-310: kiểm lại trong mã sau câu SQL — SOP riêng của HTX khác không đi xuống (con trỏ vẫn tiến).
+				if !all && r.Template.Scope != "system" && !slices.Contains(coops, r.Template.CooperativeRef) {
+					continue
+				}
 				var pub *string
 				if r.PublishedAt != nil {
 					pub = timeStr(r.PublishedAt)
@@ -235,6 +241,9 @@ func (src SyncSource) changes(ctx context.Context, a access, entity string, afte
 			}
 			for _, r := range rows {
 				last = r.SyncSeq
+				if !a.sees(r.CommuneCode, r.CooperativeRef, r.HouseholdRef) {
+					continue // AH-310: kiểm từng dòng trong mã, không chỉ dựa vào SQL/RLS
+				}
 				ch := syncport.Change{Entity: entity, ID: r.SeasonRef, Version: r.SyncSeq}
 				if r.Status == port.SeasonCancelled {
 					ch.Op = syncport.OpTombstone
@@ -268,6 +277,9 @@ func (src SyncSource) changes(ctx context.Context, a access, entity string, afte
 			}
 			for _, r := range rows {
 				last = r.SyncSeq
+				if !a.sees(r.CommuneCode, r.CooperativeRef, r.HouseholdRef) {
+					continue // AH-310: kiểm từng dòng trong mã
+				}
 				ch := syncport.Change{Entity: entity, ID: r.ID, Version: r.SyncSeq}
 				if r.Status == port.LogSuperseded {
 					ch.Op = syncport.OpTombstone // máy thay bằng phiên bản mới cùng log_ref
@@ -476,7 +488,8 @@ var syncFunctions = map[string]string{
 }
 
 // Accept thực hiện syncport.Sink: idempotent theo IdemKey (sổ chống trùng). Quyền theo ma trận KHMV như Application
-// API (Đại diện HTX và tài khoản kiêm hai vai chỉ xem → rejected); Thành viên HTX chưa được đồng bộ từ app (AH-303).
+// API (Đại diện HTX và tài khoản kiêm hai vai chỉ xem → rejected). Thành viên HTX ghi được theo ma trận, phạm vi HTX của
+// org_ref kiểm bằng canWrite (AH-310): bản ghi trỏ tới thửa, vụ của HTX khác bị từ chối từng bản.
 func (snk SyncSink) Accept(ctx context.Context, scope authz.Scope, rec syncport.Record) syncport.Result {
 	s := snk.Svc
 	if rec.Entity == "household_task_record" {
@@ -484,9 +497,6 @@ func (snk SyncSink) Accept(ctx context.Context, scope authz.Scope, rec syncport.
 	}
 	if rec.Entity == EntityHouseholdHarvest {
 		return snk.householdHarvest(ctx, rec)
-	}
-	if p, ok := authz.FromContext(ctx); ok && htxroles.IsMemberOnly(p.Has) {
-		return rejected(rec.ID, problem.Forbidden.WithDetail("Đồng bộ từ app cho Thành viên HTX chưa mở (AH-303)"))
 	}
 	fn, ok := syncFunctions[rec.Entity]
 	if !ok {

@@ -113,6 +113,9 @@ func (m *Module) RegisterAdmin(rg *gin.RouterGroup) { handler.Handler{Svc: m.svc
 // nông hộ của mình và khóa công khai của chính các hộ đó (HTX US-SEASON-01, US-LOG-01, US-SUPPORT-01).
 func (m *Module) UseFarmers(f accport.FarmerHouseholds) { m.svc.Farmers = f }
 
+// UseCoopHouseholds nối danh sách nông hộ của HTX (pf/cooperative) để giao khóa công khai cho Thành viên HTX (AH-310).
+func (m *Module) UseCoopHouseholds(c port.CoopHouseholds) { m.svc.CoopHouseholds = c }
+
 // UseIntegrations nối danh sách consumer đã khai và (tùy chọn) bộ đọc độ sâu DLQ cho màn giám
 // sát đồng bộ tích hợp (GIS US-SYNC-01).
 func (m *Module) UseIntegrations(consumers []string, dlq func(context.Context) (map[string]int64, error)) {

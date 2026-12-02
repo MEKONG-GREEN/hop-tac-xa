@@ -290,6 +290,7 @@ func Build(ctx context.Context, open PoolOpener, clk clock.Clock, ext External) 
 	pty.UseMachineCounts(mech.MachineCounts())                                                    // KN v7.7 FN-XA-03.03/03.04: cảnh báo số máy khi vô hiệu hóa HTX
 	coop.UseActorNames(acc.ActorNames())                                                          // KN v7.7 FN-XA-03.03/03.05: tên người thao tác của Log thửa, Log hồ sơ
 	snc.UseFarmers(acc.FarmerHouseholds())                                                        // App HTX: pull của nông dân theo nông hộ liên kết
+	snc.UseCoopHouseholds(coop.SyncCoopHouseholds())                                              // AH-310: khóa công khai của hộ thuộc HTX cho thiết bị Thành viên HTX
 	coop.UseFarmerHouseholds(farmerHouseholds{acc.FarmerHouseholds()})                            // HTX US-SEASON-01: thửa của nông hộ mình
 	g.UseFarmers(farmerHouseholds{acc.FarmerHouseholds()})                                        // HTX US-GPS-03: nông dân đọc log GPS của mình
 	nt.UseAreaFarmers(AreaFarmers{Households: coop.Households(), Accounts: acc.FarmerAccounts()}) // HTX US-NEWS-03

@@ -12,7 +12,7 @@ depends:
   pf/party: ">=2.0 <3"
   vault/identity: ">=1.0 <2"
 provides:
-  ports: [ConflictViewer, Devices, FarmerSource, Sink, Source]
+  ports: [ConflictViewer, CoopHouseholds, Devices, FarmerSource, Sink, Source]
   events:
     - pf.sync.conflict.opened/v1
     - pf.sync.conflict.resolved/v1

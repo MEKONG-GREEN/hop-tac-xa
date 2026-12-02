@@ -48,12 +48,14 @@ type Deps struct {
 	Scope partyport.ScopeResolver
 	// Farmers (tùy chọn): nông hộ liên kết với tài khoản nông dân (pf/accounts). Thiếu →
 	// thiết bị của nông dân không nhận gì (mặc định chặn), như trước G2 đợt 3.
-	Farmers   accport.FarmerHouseholds
-	Params    params.Params // tùy chọn: sync.conflict_sla_hours
-	Vault     client.Client // khóa công khai (pubkey) của hộ
-	Files     evport.Files  // tệp minh chứng (pf/evidence, W6.5); nil → /v1/files trả 503
-	CursorKey []byte        // khóa HMAC của con trỏ pull (AG_SYNC_CURSOR_KEY)
-	Log       *slog.Logger
+	Farmers accport.FarmerHouseholds
+	// CoopHouseholds (tùy chọn, AH-310): nông hộ của HTX — khóa công khai cho thiết bị Thành viên HTX. Thiếu → không giao khóa.
+	CoopHouseholds port.CoopHouseholds
+	Params         params.Params // tùy chọn: sync.conflict_sla_hours
+	Vault          client.Client // khóa công khai (pubkey) của hộ
+	Files          evport.Files  // tệp minh chứng (pf/evidence, W6.5); nil → /v1/files trả 503
+	CursorKey      []byte        // khóa HMAC của con trỏ pull (AG_SYNC_CURSOR_KEY)
+	Log            *slog.Logger
 }
 
 // Service là use case của module.

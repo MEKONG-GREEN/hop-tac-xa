@@ -11,6 +11,7 @@ import (
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/member/store"
 	port "github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/cooperative/port"
 	partyport "github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/party/port"
+	syncport "github.com/MEKONG-GREEN/hop-tac-xa/internal/platform/sync/port"
 	"github.com/MEKONG-GREEN/hop-tac-xa/internal/shared/tenant"
 )
 
@@ -63,4 +64,37 @@ func (a PartyHouseholds) Membership(ctx context.Context, ref uuid.UUID) (partypo
 		return partyport.HouseholdMembership{}, err
 	}
 	return partyport.HouseholdMembership{Ref: h.Ref, CooperativeRef: h.CooperativeRef, CommuneCode: h.CommuneCode, Active: h.Active}, nil
+}
+
+// SyncCoopHouseholds hiện thực syncport.CoopHouseholds (AH-310): danh sách nông hộ đang tham gia HTX (thành viên hiện
+// tại, hộ còn hoạt động) để pf/sync giao khóa công khai cho thiết bị Thành viên HTX. Không gọi kho định danh.
+type SyncCoopHouseholds struct{ Svc *Service }
+
+var _ syncport.CoopHouseholds = SyncCoopHouseholds{}
+
+// HouseholdsOfCoop trả mã nông hộ của HTX coop, sắp theo household_ref; không có → slice rỗng (khác nil).
+func (a SyncCoopHouseholds) HouseholdsOfCoop(ctx context.Context, coop uuid.UUID) ([]uuid.UUID, error) {
+	out := []uuid.UUID{}
+	if coop == uuid.Nil {
+		return out, nil
+	}
+	err := tenant.FromCtxTx(ctx, a.Svc.DB, func(tx pgx.Tx) error {
+		after := uuid.Nil
+		for {
+			page, err := store.ListHouseholdsByCooperative(ctx, tx, coop, after, 500, "active")
+			if err != nil {
+				return err
+			}
+			for _, h := range page {
+				if h.CooperativeRef == coop {
+					out = append(out, h.Ref)
+				}
+			}
+			if len(page) < 500 {
+				return nil
+			}
+			after = page[len(page)-1].Ref
+		}
+	})
+	return out, err
 }
