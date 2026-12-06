@@ -155,3 +155,25 @@ Thêm `--dart-define=AG_TILE_URL=...` nếu dùng nhà cung cấp tile trong nư
 
 - **Chỉ giao diện (nhanh nhất):** bản giả lập `npm run build:mock` (`NEXT_PUBLIC_DEPLOY_ENV=demo`, `NEXT_PUBLIC_API_MOCK=1`) chạy một container Next.js sau Caddy, không cần backend/Keycloak. Bỏ qua đăng nhập, dữ liệu tổng hợp trong trình duyệt — chỉ hợp để trình diễn màn hình, không để thử nghiệm với người dùng.
 - **Tên miền con** (`api.`, `auth.`, `admin.` dưới một tên miền): như mô hình của repo gốc, cần thêm bản ghi DNS và chứng thư; không cần thiết cho demo.
+
+## 10. Gỡ máy demo để dựng lại từ đầu
+
+`deploy/demo/teardown.sh` xoá mọi container, volume (DB PostgreSQL gồm cả DB `keycloak`, kho tệp `objects`, chứng thư Caddy) và network của compose project `htx-demo`, tùy chọn xoá image và thư mục repo. Tìm theo nhãn compose nên chạy được cả khi thư mục repo đã mất. Không đụng Docker Engine, project khác, DNS hay tường lửa.
+
+1. Xem sẽ xoá gì (mặc định chỉ liệt kê):
+
+   ```bash
+   sudo bash deploy/demo/teardown.sh --dir ~/hop-tac-xa-demo --purge-images
+   ```
+
+   Không thấy gì thì script in tên các compose project đang có; lần deploy trước đặt tên khác thì thêm `--project <tên>`.
+
+2. Sao lưu rồi xoá. Bản sao lưu gồm `pg_dumpall`, `objects.tgz` và bản chép hai tệp `.env` (chứa bí mật, quyền 600); sao lưu lỗi thì dừng trước khi xoá:
+
+   ```bash
+   sudo bash deploy/demo/teardown.sh --dir ~/hop-tac-xa-demo --backup /root/htx-demo-backup --purge-images --yes
+   ```
+
+   Không cần dữ liệu cũ thì thay `--backup …` bằng `--no-backup`. Dựng lại nhiều lần trong tuần thì thêm `--keep-certs` để giữ chứng thư (Let's Encrypt giới hạn 5 chứng thư trùng tên miền mỗi tuần). `--prune-build-cache` dọn cache build của cả máy.
+
+3. Dựng bản mới theo mục 3. Volume DB đã xoá nên Keycloak nhập lại realm từ đầu, mọi tài khoản cũ mất; `prepare.sh` sinh bí mật mới trên clone mới.
