@@ -168,7 +168,9 @@ Thêm `--dart-define=AG_TILE_URL=...` nếu dùng nhà cung cấp tile trong nư
 
    Không thấy gì thì script in tên các compose project đang có; lần deploy trước đặt tên khác thì thêm `--project <tên>`.
 
-2. Sao lưu rồi xoá. Bản sao lưu gồm `pg_dumpall`, `objects.tgz` và bản chép hai tệp `.env` (chứa bí mật, quyền 600); sao lưu lỗi thì dừng trước khi xoá:
+   Bản liệt kê có cả cổng project mở ra máy và cấu hình nginx/Caddy của hệ thống trỏ vào các cổng đó. Script không sửa cấu hình proxy hay chứng thư certbot ngoài Docker; giữ chúng để bản mới dùng lại đúng cổng.
+
+2. Sao lưu rồi xoá. Bản sao lưu gồm `pg_dumpall`, `objects.tgz`; với `--dir` thêm `deploy-dir.tgz` (cả thư mục `deploy/`: hai tệp `.env`, override riêng của máy, realm sinh ra), tệp chưa track ngoài `deploy/`, `git status`/`git diff` và bản chép hai tệp `.env`. Tất cả quyền 600 vì chứa bí mật. Sao lưu lỗi thì dừng trước khi xoá:
 
    ```bash
    sudo bash deploy/demo/teardown.sh --dir ~/hop-tac-xa-demo --backup /root/htx-demo-backup --purge-images --yes

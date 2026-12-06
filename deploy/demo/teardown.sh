@@ -12,8 +12,10 @@
 #
 # Tuỳ chọn:
 #   --project NAME        tên compose project (mặc định htx-demo — khoá "name:" trong deploy/demo/docker-compose.demo.yml)
-#   --dir PATH            thư mục clone repo trên server; sao lưu .env của nó và XOÁ thư mục sau cùng
-#   --backup DIR          trước khi xoá: pg_dumpall (gồm DB keycloak), tar volume objects, bản chép .env
+#   --dir PATH            thư mục clone repo trên server; được sao lưu (nếu có --backup) rồi XOÁ sau cùng
+#   --backup DIR          trước khi xoá: pg_dumpall (gồm DB keycloak), tar volume objects; với --dir thêm tar cả
+#                         thư mục deploy/ (.env, override riêng của máy như docker-compose.server.yml, realm sinh ra,
+#                         .certs), tệp chưa track ngoài deploy/, git status/diff và bản chép .env
 #   --no-backup           xác nhận xoá không sao lưu (mất toàn bộ dữ liệu demo, tài khoản Keycloak, khoá vault)
 #   --keep-certs          giữ volume <project>_caddy_data (chứng thư Let's Encrypt) — tránh giới hạn cấp lại
 #                         (5 chứng thư trùng tên miền mỗi tuần) khi dựng lại nhiều lần
@@ -89,6 +91,18 @@ if [ "$KEEP_CERTS" = 1 ]; then
   VOLUMES=("${tmp[@]}")
 fi
 
+# Cổng project đang mở ra máy (cả khi container đã dừng) — để kiểm lại sau khi xoá và tìm cấu hình proxy trỏ vào.
+mapfile -t HOST_PORTS < <(for c in "${CONTAINERS[@]}"; do
+  docker inspect --format '{{range $p, $b := .HostConfig.PortBindings}}{{range $b}}{{.HostIp}}:{{.HostPort}}{{"\n"}}{{end}}{{end}}' "$c"
+done | sed 's/^:/0.0.0.0:/' | uniq_lines)
+PROXY_REFS=()
+for hp in "${HOST_PORTS[@]}"; do
+  port=${hp##*:}
+  for f in /etc/nginx/sites-enabled/* /etc/nginx/conf.d/*.conf /etc/caddy/Caddyfile; do
+    [ -f "$f" ] && grep -qE "(127\.0\.0\.1|localhost|0\.0\.0\.0):${port}\b" "$f" 2>/dev/null && PROXY_REFS+=("$f → :$port")
+  done
+done
+
 IMAGES=()
 if [ "$PURGE_IMAGES" = 1 ]; then
   mapfile -t IMAGES < <({
@@ -115,6 +129,13 @@ for n in "${NETWORKS[@]}"; do say "  $n"; done
 if [ "$PURGE_IMAGES" = 1 ]; then
   say "Image (${#IMAGES[@]}) — image còn được container khác dùng sẽ được giữ:"
   for i in "${IMAGES[@]}"; do say "  $i"; done
+fi
+if [ ${#HOST_PORTS[@]} -gt 0 ]; then
+  say "Cổng mở ra máy (sẽ trống sau khi xoá): ${HOST_PORTS[*]}"
+fi
+if [ ${#PROXY_REFS[@]} -gt 0 ]; then
+  say "Cấu hình proxy ngoài Docker trỏ vào các cổng này — script KHÔNG đụng tới (giữ để dựng lại cùng cổng):"
+  for r in "${PROXY_REFS[@]}"; do say "  $r"; done
 fi
 [ "$PRUNE_CACHE" = 1 ] && say "Cache build: docker builder prune -f (toàn máy)"
 [ -n "$DIR" ] && say "Thư mục repo sẽ xoá: $DIR"
@@ -158,6 +179,24 @@ if [ -n "$BACKUP" ]; then
   fi
 
   if [ -n "$DIR" ]; then
+    # Cả thư mục deploy/: giữ các tệp chỉ có trên máy (override cổng/proxy, realm sinh ra, chứng thư dev).
+    tar czf "$BK/deploy-dir.tgz" -C "$DIR" deploy || die "không đóng gói được $DIR/deploy — chưa xoá gì"
+    say "  deploy-dir.tgz ($(du -h "$BK/deploy-dir.tgz" | cut -f1)) — có bí mật, giữ kín"
+    g() { git -c safe.directory="$DIR" -C "$DIR" "$@"; }
+    if g rev-parse HEAD > "$BK/git-commit.txt" 2>/dev/null; then
+      g describe --tags --always --dirty >> "$BK/git-commit.txt" 2>/dev/null || true
+      g status --porcelain --ignored > "$BK/git-status.txt" 2>/dev/null || true
+      g diff HEAD > "$BK/git-diff.patch" 2>/dev/null || true
+      [ -s "$BK/git-diff.patch" ] && say "  git-diff.patch (repo trên máy có sửa tay so với commit)"
+      mapfile -t untracked < <(g ls-files --others --exclude-standard | grep -v '^deploy/' || true)
+      if [ ${#untracked[@]} -gt 0 ]; then
+        printf '%s\n' "${untracked[@]}" | tar czf "$BK/untracked.tgz" -C "$DIR" -T - \
+          || die "không đóng gói được tệp chưa track — chưa xoá gì"
+        say "  untracked.tgz (${#untracked[@]} tệp chưa track ngoài deploy/)"
+      fi
+    else
+      rm -f "$BK/git-commit.txt"
+    fi
     for f in deploy/compose/.env deploy/demo/.env; do
       if [ -f "$DIR/$f" ]; then
         dest="$BK/$(echo "$f" | tr '/' '_')"
@@ -165,8 +204,6 @@ if [ -n "$BACKUP" ]; then
         say "  $(basename "$dest") (chứa bí mật — giữ kín)"
       fi
     done
-    [ -d "$DIR/deploy/compose/.certs" ] && cp -rp "$DIR/deploy/compose/.certs" "$BK/compose-certs"
-    git -C "$DIR" rev-parse HEAD > "$BK/git-commit.txt" 2>/dev/null || true
   fi
   say "  Xong. Chép thư mục sao lưu ra ngoài server nếu cần giữ lâu."
 fi
@@ -198,7 +235,9 @@ left_c=$(docker ps -aq --filter "$LABEL" | wc -l)
 left_v=$(docker volume ls -q --filter "name=^${PROJECT}_" | grep -cvxF "${PROJECT}_caddy_data" || true)
 say "  container còn lại: $left_c; volume còn lại (trừ chứng thư giữ lại): $left_v"
 if command -v ss >/dev/null; then
-  busy=$(ss -ltnH '( sport = :80 or sport = :443 )' 2>/dev/null || true)
-  if [ -n "$busy" ]; then say "  cổng 80/443 vẫn có tiến trình nghe:"; say "$busy"; else say "  cổng 80/443 đã trống"; fi
+  for hp in "${HOST_PORTS[@]}"; do
+    busy=$(ss -ltnH "( sport = :${hp##*:} )" 2>/dev/null || true)
+    if [ -n "$busy" ]; then say "  cổng $hp vẫn có tiến trình nghe: $busy"; else say "  cổng $hp đã trống"; fi
+  done
 fi
 say "Dựng lại bản mới: docs/runbooks/trien-khai-demo-htx.md mục 3 (clone tag mới → prepare.sh → compose.sh up)."
