@@ -173,7 +173,8 @@ if [ -n "$BACKUP" ]; then
 
   if docker volume inspect "${PROJECT}_objects" >/dev/null 2>&1; then
     [ -n "$tar_image" ] || die "không có image để đóng gói volume objects — chưa xoá gì (dùng --no-backup nếu chấp nhận mất)"
-    docker run --rm --entrypoint tar -v "${PROJECT}_objects:/data:ro" -v "$BK:/backup" "$tar_image" \
+    # --user 0: image postgres chạy bằng user postgres — không đọc được tệp của seaweedfs, không ghi được $BK (700).
+    docker run --rm --user 0:0 --network none --entrypoint tar -v "${PROJECT}_objects:/data:ro" -v "$BK:/backup" "$tar_image" \
       czf /backup/objects.tgz -C /data .
     say "  objects.tgz ($(du -h "$BK/objects.tgz" | cut -f1))"
   fi
