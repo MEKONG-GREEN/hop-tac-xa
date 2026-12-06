@@ -155,3 +155,29 @@ Thêm `--dart-define=AG_TILE_URL=...` nếu dùng nhà cung cấp tile trong nư
 
 - **Chỉ giao diện (nhanh nhất):** bản giả lập `npm run build:mock` (`NEXT_PUBLIC_DEPLOY_ENV=demo`, `NEXT_PUBLIC_API_MOCK=1`) chạy một container Next.js sau Caddy, không cần backend/Keycloak. Bỏ qua đăng nhập, dữ liệu tổng hợp trong trình duyệt — chỉ hợp để trình diễn màn hình, không để thử nghiệm với người dùng.
 - **Tên miền con** (`api.`, `auth.`, `admin.` dưới một tên miền): như mô hình của repo gốc, cần thêm bản ghi DNS và chứng thư; không cần thiết cho demo.
+
+## 10. Gỡ máy demo
+
+Script [`deploy/demo/teardown.sh`](../../deploy/demo/teardown.sh) gỡ mọi thứ của project compose `htx-demo`: container, volume (CSDL gồm cả DB `keycloak`, kho tệp, chứng thư Caddy), mạng, image `agrigreen/*` tự build. Script tìm theo nhãn của Docker Compose nên vẫn chạy được khi đã mất `.env`.
+
+1. Chạy thử trên VPS, từ thư mục mã — chỉ liệt kê, không đổi gì:
+
+   ```bash
+   sh deploy/demo/teardown.sh
+   ```
+
+   Không thấy gì thì xem danh sách project in ra rồi chọn bằng `--project <tên>`.
+
+2. Gỡ thật — script hỏi gõ lại tên project, rồi `pg_dumpall` → dừng container → chép từng volume → chép `deploy/compose/.env`, `deploy/demo/.env`, `deploy/demo/.generated/` → ghi `SHA256SUMS` → xóa. Bước sao lưu lỗi thì dừng, chưa xóa gì:
+
+   ```bash
+   sh deploy/demo/teardown.sh --yes
+   ```
+
+   Tùy chọn: `--backup-dir <thư mục>` (mặc định `$HOME/htx-demo-teardown-<thời điểm>`), `--base-images` (xóa thêm image nền và bộ đệm build), `--purge-secrets` (xóa tệp bí mật trong thư mục mã sau khi đã sao lưu), `--no-backup` (không sao lưu — mất hẳn dữ liệu).
+
+3. Chép thư mục sao lưu ra ngoài máy và kiểm `sha256sum -c SHA256SUMS`. Thư mục có `AG_VAULT_KEK`/`AG_VAULT_BLIND_KEY`: cất vào két rồi xóa khỏi VPS.
+
+4. Làm tay phần script không đụng tới: xóa cron sao lưu và tệp `/backup/htx-*.sql.gz` (mục 6) nếu có; đóng 80/443 trên ufw nếu máy không dùng nữa; gỡ bản ghi DNS `demo-htx` hoặc trỏ sang máy mới; xóa thư mục mã.
+
+App Flutter đã cài trên điện thoại sẽ mất kết nối (đăng nhập, đồng bộ đều lỗi) — gỡ app trên từng máy. Muốn khôi phục: dựng lại theo mục 3 với `deploy/compose/.env` cũ, nạp `pg_dumpall.sql.gz` vào postgres trống và chép lại volume `objects` (quy trình kiểm khôi phục: [restore-drill.md](restore-drill.md)). Thiếu khóa kho định danh cũ thì dữ liệu định danh đã mã hóa không đọc được. Chưa diễn tập khôi phục từ bản sao lưu của script này.
