@@ -173,6 +173,9 @@ if [ -n "$BACKUP" ]; then
 
   if docker volume inspect "${PROJECT}_objects" >/dev/null 2>&1; then
     [ -n "$tar_image" ] || die "không có image để đóng gói volume objects — chưa xoá gì (dùng --no-backup nếu chấp nhận mất)"
+    # Dừng seaweedfs trước (project sắp xoá): tệp đang ghi làm tar trả lỗi và bản sao không nhất quán.
+    sw=$(docker ps -q --filter "$LABEL" --filter "label=com.docker.compose.service=seaweedfs")
+    [ -n "$sw" ] && docker stop "$sw" >/dev/null && say "  đã dừng seaweedfs để đóng gói kho tệp"
     # --user 0: image postgres chạy bằng user postgres — không đọc được tệp của seaweedfs, không ghi được $BK (700).
     docker run --rm --user 0:0 --network none --entrypoint tar -v "${PROJECT}_objects:/data:ro" -v "$BK:/backup" "$tar_image" \
       czf /backup/objects.tgz -C /data .
